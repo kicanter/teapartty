@@ -1,14 +1,178 @@
 package daemon
 
+import "core:c"
+import "core:fmt"
 import "core:log"
+import "core:os"
+import "core:strings"
+import "core:sys/linux"
 
+import "bindings:ghostty"
 import lib "src:libteapartty"
+
+// PTY size when there's no host terminal to copy it from.
+DEFAULT_COLS :: 120
+DEFAULT_ROWS :: 32
+
+// Longest unfinished escape sequence libghostty-vt keeps for snapshots.
+CONTINUATION_MAX_BYTES :: 1024
+
+// Amount of data to read in a single read call.
+READ_BUFFER_SIZE :: 4 * 1024 // 4 KiB
 
 main :: proc() {
     context.logger = log.create_console_logger(lib.log_level())
-    defer log.destroy_console_logger(context.logger)
 
-    log.info("hello teaparttyd")
-    log.debug("debug logging enabled")
+    code: int
+    args := os.args[1:]
+    if len(args) == 1 && args[0] == "--local" {
+        code = run_local()
+    } else {
+        fmt.eprintln("usage: teaparttyd --local")
+        fmt.eprintln("  --local  attach this terminal to the session's PTY (no Web PubSub yet)")
+        code = 2
+    }
+
+    log.destroy_console_logger(context.logger)
+    os.exit(code)
 }
 
+// Runs a shell on a PTY with this terminal attached to it.
+run_local :: proc() -> int {
+    stdin := linux.Fd(0)
+    stdout := linux.Fd(1)
+
+    // A terminal may report a 0x0 size (e.g. under script(1)), so whether it's a terminal and whether we got a size are
+    // separate questions.
+    saved, is_tty := tty_get(stdin)
+    cols, rows, has_size := tty_size(stdin)
+    if !has_size {cols, rows = DEFAULT_COLS, DEFAULT_ROWS}
+
+    // Start shell on pty new pty
+    argv := []cstring{"/bin/bash", "-l", nil} // TODO: make shell configurable?
+    pty, err := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
+    if err != .None {
+        log.errorf("couldn't start the shell on a PTY: %v", err)
+        return 1
+    }
+    defer linux.close(pty.master)
+    log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
+
+    // The daemon's copy of the terminal. All pty output goes through it, and late joiners get a snapshot of it.
+    term: ghostty.Terminal
+    if res := ghostty.terminal_new(nil, &term, cols, rows); res != .Success {
+        log.errorf("couldn't create the terminal: %v", res)
+        return 1
+    }
+    defer ghostty.terminal_free(term)
+
+    // Snapshots need continuation tracking, and it has to be on before any input.
+    limit := c.size_t(CONTINUATION_MAX_BYTES)
+    ghostty.terminal_set(term, .Continuation_Max_Bytes, &limit)
+    // Replies the terminal owes the program (cursor position, device attributes, etc.) go back into the PTY.
+    ghostty.terminal_set(term, .Userdata, rawptr(uintptr(pty.master)))
+    ghostty.terminal_set(term, .Write_Pty, rawptr(write_pty))
+
+    // Raw mode so keystrokes reach the shell unprocessed and unmangled (no echo, line buffering, or signals).
+    if is_tty {tty_set(stdin, tty_make_raw(saved))}
+
+    buf: [READ_BUFFER_SIZE]u8
+    total_bytes := 0
+    // pty output goes to libghostty and our terminal, our keystrokes go to the pty.
+    loop: for {
+        // Block until the pty is readable or stdin receives input
+        fds := [2]linux.Poll_Fd{{fd = pty.master, events = {.IN}}, {fd = stdin, events = {.IN}}}
+        if _, perr := linux.poll(fds[:], -1); perr != nil {
+            if perr == .EINTR {continue}
+            break
+        }
+        if fds[0].revents != {} {
+            // EIO here means the shell exited and closed the PTY.
+            bytes_read, rerr := linux.read(pty.master, buf[:])
+            if rerr != nil || bytes_read <= 0 {break loop}
+            out := buf[:bytes_read]
+            ghostty.terminal_vt_write(term, raw_data(out), c.size_t(bytes_read))
+            write_all(stdout, out)
+            total_bytes += bytes_read
+        }
+        if fds[1].revents != {} {
+            bytes_read, rerr := linux.read(stdin, buf[:])
+            if rerr != nil || bytes_read <= 0 {break loop}
+            write_all(pty.master, buf[:bytes_read])
+        }
+    }
+
+    if is_tty {tty_set(stdin, saved)}     // before printing anything
+    status := pty_wait(pty)
+    log.infof("shell exited with status %d after %d bytes of output", status, total_bytes)
+    report_screen(term)
+    return 0
+}
+
+// Our environment with TERM set to what libghostty emulates, nil-terminated for execve.
+shell_env :: proc(allocator := context.allocator) -> []cstring {
+    env, _ := os.environ(allocator)
+    env_vars := make([dynamic]cstring, 0, len(env) + 2, allocator)
+    for kv in env {     // each `key=val` env var
+        if strings.has_prefix(kv, "TERM=") {continue}
+        append(&env_vars, strings.clone_to_cstring(kv, allocator))
+    }
+    append(&env_vars, "TERM=xterm-256color", nil)
+    return env_vars[:]
+}
+
+// Write_Pty effect: libghostty calls this during terminal_vt_write with replies for the program.
+write_pty :: proc "c" (t: ghostty.Terminal, userdata: rawptr, data: [^]u8, len: c.size_t) {
+    linux.write(linux.Fd(uintptr(userdata)), data[:len])
+}
+
+// Prints the screen as the daemon sees it, then checks that a snapshot restores the same screen. For local-mode
+// verification comparing the snapshot and pty output.
+report_screen :: proc(term: ghostty.Terminal) {
+    plain := format_screen(term)
+    defer delete(plain)
+    fmt.printfln("--- daemon's screen ---\n%s\n-----------------------", strings.trim_right(plain, "\n"))
+
+    snap: [^]u8
+    snap_len: c.size_t
+    if res := ghostty.snapshot_encode_alloc(term, nil, &snap, &snap_len); res != .Success {
+        log.errorf("snapshot failed: %v", res)
+        return
+    }
+    defer ghostty.free(nil, snap, snap_len)
+
+    dec: ghostty.Snapshot_Decoder
+    ghostty.snapshot_decoder_new_buf(nil, &dec, snap, snap_len)
+    defer ghostty.snapshot_decoder_free(dec)
+    restored: ghostty.Terminal
+    if res := ghostty.snapshot_decoder_decode(dec, &restored); res != .Success {
+        log.errorf("restoring the snapshot failed: %v", res)
+        return
+    }
+    defer ghostty.terminal_free(restored)
+
+    again := format_screen(restored)
+    defer delete(again)
+    log.infof("snapshot is %d bytes, restored screen matches: %v", snap_len, again == plain)
+}
+
+// The screen as plain text, or as a VT stream that redraws it.
+// Caller owns string, is responsible for freeing.
+format_screen :: proc(
+    term: ghostty.Terminal,
+    format := ghostty.Formatter_Format.Plain,
+    allocator := context.allocator,
+) -> string {
+    fmtr: ghostty.Formatter
+    ghostty.formatter_terminal_new(nil, &fmtr, term)
+    defer ghostty.formatter_free(fmtr)
+
+    format := format
+    ghostty.formatter_set(fmtr, .Emit, &format)
+    out_ptr: [^]u8
+    out_len: c.size_t
+    if ghostty.formatter_format_alloc(fmtr, nil, &out_ptr, &out_len) != .Success {return ""}
+    defer ghostty.free(nil, out_ptr, out_len)
+
+    return strings.clone(string(out_ptr[:out_len]), allocator)
+}

@@ -1,6 +1,13 @@
 {
+    "$schema": "https://raw.githubusercontent.com/DanielGavin/ols/master/misc/ols.schema.json",
     "collections": [
         { "name": "src", "path": "src" },
         { "name": "bindings", "path": "bindings" }
+    ],
+    "profile": "daemon",
+    "checker_args": "-target:linux_arm64",
+    "profiles": [
+        { "name": "daemon", "os": "linux", "arch": "arm64", "checker_path": ["src/daemon", "src/libteapartty"] },
+        { "name": "client", "os": "js", "arch": "wasm32", "checker_path": ["src/client", "src/libteapartty"] }
     ]
 }

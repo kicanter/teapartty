@@ -33,7 +33,7 @@ Terminal :: distinct rawptr
 Formatter :: distinct rawptr
 Snapshot_Decoder :: distinct rawptr
 
-// Opaque; we always pass nil to use the library's default allocator.
+// Opaque, we always pass nil to use the library's default allocator.
 Allocator :: struct {}
 
 Terminal_Option :: enum c.int {
@@ -55,8 +55,8 @@ Formatter_Format :: enum c.int {
     HTML  = 2,
 }
 
-// Called during terminal_vt_write when the terminal has to answer the program
-// (device status reports, DECRQM, ...). Must not call terminal_vt_write itself.
+// Called during terminal_vt_write when the terminal has to answer the program (device status reports, DECRQM, etc.).
+// Must not call terminal_vt_write itself.
 Write_Pty_Fn :: #type proc "c" (t: Terminal, userdata: rawptr, data: [^]u8, len: c.size_t)
 
 @(default_calling_convention = "c", link_prefix = "ghostty_")

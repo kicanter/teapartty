@@ -14,6 +14,7 @@ COMMON := -collection:src=src -collection:bindings=bindings
 # libghostty-vt, built from its pinned release source with Zig 0.17.x (ZIG=/path/to/zig to pick one).
 export ZIG
 LIBGHOSTTY := build/libghostty/native/lib/libghostty-vt.a
+LIBGHOSTTY_FLAGS := -collection:libghostty=$(dir $(LIBGHOSTTY)) "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.a'"
 PKGS   := $(or $(PKG),daemon client)
 
 # Per-mode flags
@@ -26,17 +27,17 @@ all: release
 
 dev debug release: $(PKGS)
 
-daemon:
+daemon: $(LIBGHOSTTY)
 	mkdir -p build
-	odin build src/daemon -out:build/teaparttyd $(MODE_FLAGS) $(DAEMON_FLAGS) $(COMMON) $(FLAGS)
+	odin build src/daemon -out:build/teaparttyd $(MODE_FLAGS) $(DAEMON_FLAGS) $(COMMON) $(LIBGHOSTTY_FLAGS) $(FLAGS)
 
 client:
 	mkdir -p build
 	odin build src/client -target:js_wasm32 -out:build/teapartty.wasm $(MODE_FLAGS) $(COMMON) $(FLAGS)
 
-test:
+test: $(LIBGHOSTTY)
 	odin test src/libteapartty -vet -warnings-as-errors $(COMMON) $(FLAGS)
-	odin test src/daemon -vet -warnings-as-errors $(COMMON) $(FLAGS)
+	odin test src/daemon -vet -warnings-as-errors $(COMMON) $(LIBGHOSTTY_FLAGS) $(FLAGS)
 
 libghostty:
 	scripts/build-libghostty.sh $(or $(TARGET),native)
