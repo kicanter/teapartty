@@ -55,7 +55,6 @@ run_local :: proc() -> int {
         log.errorf("couldn't start the shell on a PTY: %v", err)
         return 1
     }
-    defer linux.close(pty.master)
     log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
 
     // The daemon's copy of the terminal. All pty output goes through it, and late joiners get a snapshot of it.
@@ -103,6 +102,9 @@ run_local :: proc() -> int {
     }
 
     if is_tty {tty_set(stdin, saved)}     // before printing anything
+    // Hang up before waiting: if our stdin ended first, the shell is still running, and closing the master sends it
+    // SIGHUP so it exits instead of waiting for input forever.
+    linux.close(pty.master)
     status := pty_wait(pty)
     log.infof("shell exited with status %d after %d bytes of output", status, total_bytes)
     report_screen(term)

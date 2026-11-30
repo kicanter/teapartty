@@ -15,7 +15,8 @@ test_snapshot_round_trip :: proc(t: ^testing.T) {
     limit := c.size_t(CONTINUATION_MAX_BYTES)
     ghostty.terminal_set(term, .Continuation_Max_Bytes, &limit)
 
-    input := "teapartty$ ls\r\n\x1b[1;31mred\x1b[0m \x1b[42mgreen bg\x1b[0m\r\n" +
+    input :=
+        "teapartty$ ls\r\n\x1b[1;31mred\x1b[0m \x1b[42mgreen bg\x1b[0m\r\n" +
         "\x1b[5;10Hplaced\x1b[?1049h\x1b[2J\x1b[Halt screen line" +
         "\x1b[3" // left unfinished on purpose
     ghostty.terminal_vt_write(term, raw_data(input), c.size_t(len(input)))
