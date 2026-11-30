@@ -10,7 +10,7 @@
 # Build a single package with PKG=daemon or PKG=client, e.g. `make dev PKG=daemon`.
 # Append extra odin flags with FLAGS, e.g. `make dev FLAGS=-show-timings`.
 
-COMMON := -collection:src=src
+COMMON := -collection:src=src -collection:bindings=bindings
 # libghostty-vt, built from its pinned release source with Zig 0.17.x (ZIG=/path/to/zig to pick one).
 export ZIG
 LIBGHOSTTY := build/libghostty/native/lib/libghostty-vt.a

@@ -1,0 +1,81 @@
+// Odin bindings for libghostty-vt (v1.0.2).
+//
+// Links `system:ghostty-vt` by default. To link a specific static archive instead:
+//   `-collection:libghostty=/path/to/lib "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.a'
+package ghostty
+
+import "core:c"
+
+GHOSTTY_VT_LIB :: #config(GHOSTTY_VT_LIB, "system:ghostty-vt")
+
+when ODIN_ARCH == .wasm32 || ODIN_ARCH == .wasm64p32 {
+    foreign import ghostty_vt {GHOSTTY_VT_LIB}
+} else when ODIN_OS == .Darwin {
+    // The static archive's SIMD paths (simdutf, highway) are C++.
+    foreign import ghostty_vt {GHOSTTY_VT_LIB, "system:c++"}
+} else {
+    foreign import ghostty_vt {GHOSTTY_VT_LIB, "system:stdc++"}
+}
+
+Result :: enum c.int {
+    Success        = 0,
+    Out_Of_Memory  = -1,
+    Invalid_Value  = -2,
+    Out_Of_Space   = -3,
+    No_Value       = -4,
+    IO_Error       = -5,
+    Limit_Exceeded = -6,
+    Rejected       = -7,
+    Unsupported    = -8,
+}
+
+Terminal :: distinct rawptr
+Formatter :: distinct rawptr
+Snapshot_Decoder :: distinct rawptr
+
+// Opaque; we always pass nil to use the library's default allocator.
+Allocator :: struct {}
+
+Terminal_Option :: enum c.int {
+    Userdata               = 1, // value: rawptr (passed as the pointer itself)
+    Write_Pty              = 2, // value: Write_Pty_Fn (passed as the pointer itself)
+    Scrollback_Max_Bytes   = 28, // value: ^c.size_t
+    Continuation_Max_Bytes = 32, // value: ^c.size_t; needed for snapshots, set before any input
+}
+
+Formatter_Option :: enum c.int {
+    Emit   = 1, // value: ^Formatter_Format
+    Unwrap = 2, // value: ^bool
+    Trim   = 3, // value: ^bool
+}
+
+Formatter_Format :: enum c.int {
+    Plain = 0,
+    VT    = 1,
+    HTML  = 2,
+}
+
+// Called during terminal_vt_write when the terminal has to answer the program
+// (device status reports, DECRQM, ...). Must not call terminal_vt_write itself.
+Write_Pty_Fn :: #type proc "c" (t: Terminal, userdata: rawptr, data: [^]u8, len: c.size_t)
+
+@(default_calling_convention = "c", link_prefix = "ghostty_")
+foreign ghostty_vt {
+    terminal_new :: proc(allocator: ^Allocator, out: ^Terminal, cols, rows: u16) -> Result ---
+    terminal_free :: proc(t: Terminal) ---
+    terminal_set :: proc(t: Terminal, option: Terminal_Option, value: rawptr) -> Result ---
+    terminal_resize :: proc(t: Terminal, cols, rows: u16, cell_width_px, cell_height_px: u32) -> Result ---
+    terminal_vt_write :: proc(t: Terminal, data: [^]u8, len: c.size_t) ---
+
+    formatter_terminal_new :: proc(allocator: ^Allocator, out: ^Formatter, t: Terminal) -> Result ---
+    formatter_set :: proc(f: Formatter, option: Formatter_Option, value: rawptr) -> Result ---
+    formatter_format_alloc :: proc(f: Formatter, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
+    formatter_free :: proc(f: Formatter) ---
+
+    snapshot_encode_alloc :: proc(t: Terminal, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
+    snapshot_decoder_new_buf :: proc(allocator: ^Allocator, out: ^Snapshot_Decoder, ptr: [^]u8, len: c.size_t) -> Result ---
+    snapshot_decoder_decode :: proc(d: Snapshot_Decoder, out: ^Terminal) -> Result ---
+    snapshot_decoder_free :: proc(d: Snapshot_Decoder) ---
+
+    free :: proc(allocator: ^Allocator, ptr: [^]u8, len: c.size_t) ---
+}
