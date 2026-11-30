@@ -1,6 +1,6 @@
 #   make            # optimized build (both packages)
 #   make dev        # unoptimized build (-vet -warnings-as-errors)
-#   make debug      # debug build (-debug; daemon also gets -sanitize:address)
+#   make debug      # debug build (-debug; on Linux the daemon also gets -sanitize:address)
 #   make release    # same as `make`
 #   make test       # run tests
 #   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x; TARGET=wasm32 for the client's)
@@ -21,7 +21,10 @@ PKGS   := $(or $(PKG),daemon client)
 MODE_FLAGS := -vet -warnings-as-errors
 release: MODE_FLAGS := -vet -warnings-as-errors -o:speed
 debug:   MODE_FLAGS := -debug
+# ASan doesn't link on macOS because Odin's LLVM emits an ASan version check Apple clang's runtime lacks.
+ifneq ($(shell uname -s),Darwin)
 debug:   DAEMON_FLAGS := -sanitize:address
+endif
 
 all: release
 
