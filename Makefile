@@ -3,12 +3,17 @@
 #   make debug      # debug build (-debug; daemon also gets -sanitize:address)
 #   make release    # same as `make`
 #   make test       # run tests
-#   make clean      # remove build artifacts
+#   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x; TARGET=wasm32 for the client's)
+#   make clean      # remove our build outputs
+#   make distclean  # also remove downloaded deps and the libghostty-vt build
 #
 # Build a single package with PKG=daemon or PKG=client, e.g. `make dev PKG=daemon`.
 # Append extra odin flags with FLAGS, e.g. `make dev FLAGS=-show-timings`.
 
 COMMON := -collection:src=src
+# libghostty-vt, built from its pinned release source with Zig 0.17.x (ZIG=/path/to/zig to pick one).
+export ZIG
+LIBGHOSTTY := build/libghostty/native/lib/libghostty-vt.a
 PKGS   := $(or $(PKG),daemon client)
 
 # Per-mode flags
@@ -33,7 +38,17 @@ test:
 	odin test src/libteapartty -vet -warnings-as-errors $(COMMON) $(FLAGS)
 	odin test src/daemon -vet -warnings-as-errors $(COMMON) $(FLAGS)
 
+libghostty:
+	scripts/build-libghostty.sh $(or $(TARGET),native)
+
+$(LIBGHOSTTY):
+	scripts/build-libghostty.sh native
+
 clean:
+	rm -f build/teaparttyd build/teapartty.wasm build/*.o
+
+# Also removes the libghostty-vt download and build.
+distclean:
 	rm -rf build
 
-.PHONY: all dev debug release daemon client test clean
+.PHONY: all dev debug release daemon client test libghostty clean distclean
