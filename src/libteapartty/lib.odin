@@ -30,7 +30,7 @@ Message_Type :: enum u8 {
     Control_Request  = 3,
     Snapshot_Request = 4,
     Hello            = 5,
-    Member_Left      = 6,
+    User_Left        = 6,
     // daemon -> clients (`out`)
     Output           = 7,
     Snapshot         = 8,
@@ -181,7 +181,7 @@ message_type :: proc($T: typeid) -> Message_Type {
     } else when T == Hello {
         return .Hello
     } else when T == User_Left {
-        return .Member_Left
+        return .User_Left
     } else when T == Output {
         return .Output
     } else when T == Snapshot {

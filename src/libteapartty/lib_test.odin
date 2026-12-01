@@ -35,7 +35,7 @@ test_protocol_round_trip :: proc(t: ^testing.T) {
 @(test)
 test_protocol_fields :: proc(t: ^testing.T) {
     left, _ := json.marshal(
-        User_Left{version = 1, type = .Member_Left, user_id = "u1"},
+        User_Left{version = 1, type = .User_Left, user_id = "u1"},
         allocator = context.temp_allocator,
     )
     testing.expect_value(t, string(left), `{"version":1,"type":6,"userId":"u1"}`)
