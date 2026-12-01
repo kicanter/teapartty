@@ -1,0 +1,22 @@
+{
+  "name": "webpubsub-emulator",
+  "private": true,
+  "description": "Azure Web PubSub emulator for local teapartty dev (implements json.webpubsub.azure.v1)",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "start": "node hub.ts",
+    "test": "node test.ts",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3"
+  }
+}

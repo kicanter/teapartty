@@ -11,6 +11,7 @@ client (`teapartty.wasm`) builds on Linux or macOS.
 | **clang** | daemon | Odin uses it as the linker driver on Linux. |
 | **lld** (`wasm-ld`) | client | Odin calls `wasm-ld` for `js_wasm32`. macOS: `brew install lld`. Linux: the `lld` package. |
 | **make** | both | |
+| **Node (dev-only)** `>=23.6` | the local Web PubSub emulator (`webpubsub-emulator/`, dev only) | Runs the TypeScript directly (type stripping), so there is no build step. `npm install`, then `npm start`, `npm test`, `npm run check`. |
 | **Zig** `0.17.x` | libghostty-vt 1.0.2 | libghostty-vt 1.0.2 requires Zig 0.17.x (verified with 0.17.1). The first `make` on Linux builds it into `build/libghostty/native`; `make libghostty TARGET=wasm32` builds the client's. Pass `ZIG=/path/to/zig` if 0.17 isn't the `zig` on your `PATH`. |
 | **curl**, **sha256sum** (Linux) or **shasum** (macOS), **tar** | libghostty-vt | `scripts/build-libghostty.sh` downloads the 1.0.2 source and dependency tarballs and checks them against SHA-256 values pinned in the script (copied from the release's `SHA256SUMS`). The build itself runs offline from the dependency tarball. |
 
