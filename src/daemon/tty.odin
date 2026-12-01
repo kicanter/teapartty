@@ -42,26 +42,26 @@ VTIME :: 5
 VMIN :: 6
 
 // Current settings; fails (ok = false) if `fd` isn't a terminal.
-tty_get :: proc(fd: linux.Fd) -> (t: Termios, ok: bool) {
-    ok = int(linux.ioctl(fd, TCGETS, uintptr(&t))) >= 0
+tty_get :: proc(fd: linux.Fd) -> (termios: Termios, ok: bool) {
+    ok = int(linux.ioctl(fd, TCGETS, uintptr(&termios))) >= 0
     return
 }
 
 // Applies settings immediately.
-tty_set :: proc(fd: linux.Fd, t: Termios) {
-    t := t
-    linux.ioctl(fd, TCSETS, uintptr(&t))
+tty_set :: proc(fd: linux.Fd, termios: Termios) {
+    termios := termios
+    linux.ioctl(fd, TCSETS, uintptr(&termios))
 }
 
 // Same settings as cfmakeraw(3). Every byte goes straight through, no echo or signals.
-tty_make_raw :: proc(t: Termios) -> Termios {
-    t := t
-    t.iflag &~= IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON
-    t.oflag &~= OPOST
-    t.lflag &~= ECHO | ECHONL | ICANON | ISIG | IEXTEN
-    t.cflag &~= CSIZE | PARENB
-    t.cflag |= CS8
-    t.cc[VMIN] = 1 // read returns as soon as one byte is available
-    t.cc[VTIME] = 0
-    return t
+tty_make_raw :: proc(termios: Termios) -> Termios {
+    termios := termios
+    termios.iflag &~= IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON
+    termios.oflag &~= OPOST
+    termios.lflag &~= ECHO | ECHONL | ICANON | ISIG | IEXTEN
+    termios.cflag &~= CSIZE | PARENB
+    termios.cflag |= CS8
+    termios.cc[VMIN] = 1 // read returns as soon as one byte is available
+    termios.cc[VTIME] = 0
+    return termios
 }

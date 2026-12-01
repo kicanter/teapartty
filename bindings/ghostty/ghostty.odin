@@ -57,25 +57,25 @@ Formatter_Format :: enum c.int {
 
 // Called during terminal_vt_write when the terminal has to answer the program (device status reports, DECRQM, etc.).
 // Must not call terminal_vt_write itself.
-Write_Pty_Fn :: #type proc "c" (t: Terminal, userdata: rawptr, data: [^]u8, len: c.size_t)
+Write_Pty_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, data: [^]u8, len: c.size_t)
 
 @(default_calling_convention = "c", link_prefix = "ghostty_")
 foreign ghostty_vt {
     terminal_new :: proc(allocator: ^Allocator, out: ^Terminal, cols, rows: u16) -> Result ---
-    terminal_free :: proc(t: Terminal) ---
-    terminal_set :: proc(t: Terminal, option: Terminal_Option, value: rawptr) -> Result ---
-    terminal_resize :: proc(t: Terminal, cols, rows: u16, cell_width_px, cell_height_px: u32) -> Result ---
-    terminal_vt_write :: proc(t: Terminal, data: [^]u8, len: c.size_t) ---
+    terminal_free :: proc(terminal: Terminal) ---
+    terminal_set :: proc(terminal: Terminal, option: Terminal_Option, value: rawptr) -> Result ---
+    terminal_resize :: proc(terminal: Terminal, cols, rows: u16, cell_width_px, cell_height_px: u32) -> Result ---
+    terminal_vt_write :: proc(terminal: Terminal, data: [^]u8, len: c.size_t) ---
 
-    formatter_terminal_new :: proc(allocator: ^Allocator, out: ^Formatter, t: Terminal) -> Result ---
-    formatter_set :: proc(f: Formatter, option: Formatter_Option, value: rawptr) -> Result ---
-    formatter_format_alloc :: proc(f: Formatter, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
-    formatter_free :: proc(f: Formatter) ---
+    formatter_terminal_new :: proc(allocator: ^Allocator, out: ^Formatter, terminal: Terminal) -> Result ---
+    formatter_set :: proc(formatter: Formatter, option: Formatter_Option, value: rawptr) -> Result ---
+    formatter_format_alloc :: proc(formatter: Formatter, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
+    formatter_free :: proc(formatter: Formatter) ---
 
-    snapshot_encode_alloc :: proc(t: Terminal, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
+    snapshot_encode_alloc :: proc(terminal: Terminal, allocator: ^Allocator, out_ptr: ^[^]u8, out_len: ^c.size_t) -> Result ---
     snapshot_decoder_new_buf :: proc(allocator: ^Allocator, out: ^Snapshot_Decoder, ptr: [^]u8, len: c.size_t) -> Result ---
-    snapshot_decoder_decode :: proc(d: Snapshot_Decoder, out: ^Terminal) -> Result ---
-    snapshot_decoder_free :: proc(d: Snapshot_Decoder) ---
+    snapshot_decoder_decode :: proc(decoder: Snapshot_Decoder, out: ^Terminal) -> Result ---
+    snapshot_decoder_free :: proc(decoder: Snapshot_Decoder) ---
 
     free :: proc(allocator: ^Allocator, ptr: [^]u8, len: c.size_t) ---
 }
