@@ -18,7 +18,8 @@ const MESSAGE_TYPE_NAMES: Record<number, string> = {
     7: "output", 8: "snapshot", 9: "control_state", 10: "presence", 11: "reject",
 };
 const PROTOCOL_VERSION = 1;
-const USER_LEFT = 6; // emulator "creates" this message since this would typically be handled by Azure Functions
+// emulator "creates" this message since this would typically be handled by Azure Functions
+const USER_LEFT = Number(Object.keys(MESSAGE_TYPE_NAMES).find(type => MESSAGE_TYPE_NAMES[Number(type)] === "user_left"));
 
 type Connection = {
     id: string;
