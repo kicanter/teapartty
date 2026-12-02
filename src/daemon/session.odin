@@ -67,7 +67,7 @@ run_session :: proc() -> Result {
     }
     log.infof("joined %s", in_group)
 
-    // TODO: the PTY should follow the host's size (Resize request).
+    // The default size until the host's client sends a Resize.
     cols, rows := u16(DEFAULT_COLS), u16(DEFAULT_ROWS)
     argv := []cstring{"/bin/bash", "-l", nil}
     pty, perr := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
@@ -174,6 +174,26 @@ publish :: proc(session: ^Session, message: $T) -> Web_PubSub_Error {
     return webpubsub_publish(&session.ws, session.out_group, message)
 }
 
+// Smallest and largest terminal size accepted from a Resize.
+MIN_SIZE :: 2
+MAX_SIZE :: 1000
+
+// Resizes libghostty's terminal and the PTY (the shell gets SIGWINCH), then sends everyone a snapshot, which carries
+// the new size and the reflowed screen.
+resize_terminal :: proc(session: ^Session, cols, rows: u16) -> Web_PubSub_Error {
+    if cols < MIN_SIZE || rows < MIN_SIZE || cols > MAX_SIZE || rows > MAX_SIZE {return .None}
+    if cols == session.cols && rows == session.rows {return .None}
+    flush_output(session) or_return
+    if res := ghostty.terminal_resize(session.term, cols, rows, 0, 0); res != .Success {
+        log.errorf("resizing the terminal failed: %v", res)
+        return .None
+    }
+    pty_resize(session.pty, cols, rows)
+    session.cols, session.rows = cols, rows
+    log.infof("resized to %dx%d", cols, rows)
+    return send_snapshot(session, "*")
+}
+
 // Publishes pending PTY output as Outputs of at most `OUTPUT_BATCH_MAX` bytes each.
 flush_output :: proc(session: ^Session) -> Web_PubSub_Error {
     remaining := session.pending[:]
@@ -258,6 +278,12 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
                 return change_controller(session, session.host, .Reclaimed)
             }
         }
+    case .Resize:
+        // The PTY follows the host's terminal size and everyone else sees it scaled.
+        if from_server || sender != session.host {return .None}
+        resize, resize_ok := decode_data(lib.Resize, raw, context.temp_allocator)
+        if !resize_ok {return .None}
+        return resize_terminal(session, resize.cols, resize.rows)
     case .Snapshot_Request:
         if from_server {return .None}
         // The snapshot includes everything fed to the terminal, so publish pending output first or it would reach the
