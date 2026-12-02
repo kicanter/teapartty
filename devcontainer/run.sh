@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Builds the dev image and opens a shell in it with the repo mounted at /src, running as you so build outputs aren't
-# owned by root. From another machine, reach it through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 <host>
+# owned by root.
+# - PORT (default 8080) = Web PubSub emulator
+# - WEB_PORT (default 8081) = client web page
+#
+# From another machine, reach them through an SSH tunnel:
+#   ssh -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 <host>
 #
 #   devcontainer/run.sh            interactive shell
 #   devcontainer/run.sh make test  run a command and exit
@@ -9,6 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8080}"
+WEB_PORT="${WEB_PORT:-8081}"
 docker build -q -t teapartty-dev devcontainer > /dev/null
 
 tty_flags=()
@@ -16,7 +22,7 @@ tty_flags=()
 
 exec docker run --rm "${tty_flags[@]+"${tty_flags[@]}"}" \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -e HOST=0.0.0.0 -e PORT="$PORT" \
+    -e HOST=0.0.0.0 -e PORT="$PORT" -e WEB_PORT="$WEB_PORT" \
     -v "$PWD":/src -w /src \
-    -p "127.0.0.1:${PORT}:${PORT}" \
+    -p "127.0.0.1:${PORT}:${PORT}" -p "127.0.0.1:${WEB_PORT}:${WEB_PORT}" \
     teapartty-dev "${@:-bash}"

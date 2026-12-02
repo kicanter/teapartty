@@ -4,6 +4,7 @@
 #   make release    # same as `make`
 #   make test       # run tests
 #   make web        # build the client and its page into build/ (needs Node)
+#   make demo       # run a local session: emulator, daemon, and the page on 127.0.0.1:8081 (Linux)
 #   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x; TARGET=wasm32 for the client's)
 #   make clean      # remove our build outputs
 #   make distclean  # also remove downloaded deps and the libghostty-vt build
@@ -53,6 +54,9 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci --silent
 	touch $@
 
+demo: daemon web
+	scripts/demo.sh
+
 libghostty:
 	scripts/build-libghostty.sh $(or $(TARGET),native)
 
@@ -69,4 +73,4 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all dev debug release daemon client web test libghostty clean distclean
+.PHONY: all dev debug release daemon client web demo test libghostty clean distclean
