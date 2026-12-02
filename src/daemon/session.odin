@@ -8,11 +8,25 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:strings"
 import "core:sys/linux"
 import "vendor:curl"
 
 import "bindings:ghostty"
 import lib "src:libteapartty"
+
+// What the daemon knows about the session while it runs.
+Session :: struct {
+    ws:         Web_PubSub, // Web PubSub client
+    pty:        Pty, // SSoT PTY
+    term:       ghostty.Terminal, // SSoT terminal screen data
+    in_group:   string, // name of the group used for sending client -> daemon messages
+    out_group:  string, // name of the group used for sending daemon -> client messages
+    host:       string, // HOST_USER_ID, the only user who can change control
+    controller: string, // the only user whose input reaches the shell
+    epoch:      u64, // aka generation, increases on every control change, input must carry the current one
+    output_seq: u64, // seq of the last `Output` published
+}
 
 // Config comes from the environment (set by Azure Functions when it creates the container group):
 //   WEBPUBSUB_URL  client URL for the hub, including the daemon's access token (or, against the emulator,
@@ -53,6 +67,7 @@ run_session :: proc() -> Result {
     }
     log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
 
+    // Init new terminal state
     term, res := new_terminal(cols, rows, pty)
     if res != .Success {
         log.errorf("couldn't create the terminal: %v", res)
@@ -60,8 +75,26 @@ run_session :: proc() -> Result {
     }
     defer ghostty.terminal_free(term)
 
+    // Init new session
+    session := Session {
+        ws         = ws,
+        pty        = pty,
+        term       = term,
+        in_group   = in_group,
+        out_group  = out_group,
+        host       = host_user_id,
+        controller = strings.clone(host_user_id), // need to clone, change_controller frees it
+        epoch      = 1,
+    }
+    if publish(
+           &session,
+           lib.Control_State{controller = session.controller, epoch = session.epoch, reason = .Initial},
+       ) !=
+       .None {
+        return .Connection_Lost
+    }
+
     buf: [READ_BUFFER_SIZE]u8
-    seq: u64
     result := Result.Success
     loop: for {
         // Poll on the pty master fd and the web pubsub fd to listen for events
@@ -77,9 +110,9 @@ run_session :: proc() -> Result {
             if rerr != nil || bytes_read <= 0 {break loop}     // EIO: the shell exited
             out := buf[:bytes_read]
             ghostty.terminal_vt_write(term, raw_data(out), c.size_t(bytes_read))
-            seq += 1
+            session.output_seq += 1
             encoded := base64.encode(out, allocator = context.temp_allocator)
-            if webpubsub_publish(&ws, out_group, lib.Output{seq = seq, base64 = encoded}) != .None {
+            if publish(&session, lib.Output{seq = session.output_seq, base64 = encoded}) != .None {
                 result = .Connection_Lost
                 break loop
             }
@@ -96,7 +129,10 @@ run_session :: proc() -> Result {
                 }
                 if raw == nil {break}
                 if frame.type != "message" {continue}
-                handle_message(raw, frame, pty)
+                if handle_message(&session, raw, frame) != .None {
+                    result = .Connection_Lost
+                    break loop
+                }
             }
         }
         free_all(context.temp_allocator)
@@ -109,20 +145,68 @@ run_session :: proc() -> Result {
     return result
 }
 
-// Switch over the message request type and perform the necessary operation.
-handle_message :: proc(raw: []u8, frame: Frame, pty: Pty) {
+publish :: proc(session: ^Session, message: $T) -> Web_PubSub_Error {
+    return webpubsub_publish(&session.ws, session.out_group, message)
+}
+
+// Hands control to `user_id` under a new epoch and tells everyone. Input sent under the old epoch is now stale.
+change_controller :: proc(session: ^Session, user_id: string, reason: lib.Control_Reason) -> Web_PubSub_Error {
+    delete(session.controller)
+    session.controller = strings.clone(user_id)
+    session.epoch += 1
+    log.infof("control -> %s (epoch %d, %v)", session.controller, session.epoch, reason)
+    return publish(session, lib.Control_State{controller = session.controller, epoch = session.epoch, reason = reason})
+}
+
+// Handles one message from the `in` group (or from the server). Only a failed publish is an error.
+handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub_Error {
     header, ok := decode_data(lib.Header, raw, context.temp_allocator)
-    if !ok {return}
+    if !ok {return .None}
+    // Users' messages come through the group, stamped by the service with who sent them. Messages from Azure Functions
+    // come from the server and have no sender.
+    from_server := frame.from == "server"
+    sender := frame.from_user_id
+    if !from_server && (frame.from != "group" || frame.group != session.in_group) {return .None}
+
     #partial switch header.type {
     case .Input:
-        // TODO: accept only from the controller with the current epoch (Reject otherwise).
-        input, iok := decode_data(lib.Input, raw, context.temp_allocator)
-        if !iok {return}
+        if from_server {return .None}
+        input, input_ok := decode_data(lib.Input, raw, context.temp_allocator)
+        if !input_ok {return .None}
+        if sender != session.controller {
+            return publish(session, lib.Reject{user_id = sender, seq = input.seq, reason = .Not_Controller})
+        }
+        if input.epoch != session.epoch {
+            return publish(session, lib.Reject{user_id = sender, seq = input.seq, reason = .Stale_Epoch})
+        }
         bytes, err := base64.decode(input.base64, allocator = context.temp_allocator)
-        if err != nil {return}
-        write_all(pty.master, bytes)
+        if err != nil {return .None}
+        write_all(session.pty.master, bytes)
+    case .Control_Request:
+        if from_server || sender != session.host {return .None}
+        request, request_ok := decode_data(lib.Control_Request, raw, context.temp_allocator)
+        if !request_ok {return .None}
+        #partial switch request.op {
+        case .Give:
+            if request.user_id != "" && request.user_id != session.controller {
+                return change_controller(session, request.user_id, .Given)
+            }
+        case .Reclaim:
+            if session.controller != session.host {
+                return change_controller(session, session.host, .Reclaimed)
+            }
+        }
+    case .User_Left:
+        // Only Azure Functions can say a user left. A user claiming it is ignored.
+        if !from_server {return .None}
+        left, left_ok := decode_data(lib.User_Left, raw, context.temp_allocator)
+        if !left_ok {return .None}
+        log.infof("%s left", left.user_id)
+        if left.user_id == session.controller && session.controller != session.host {
+            return change_controller(session, session.host, .Controller_Left)
+        }
     case:
-        // TODO: other message requests
-        log.debugf("ignoring %v from %s", header.type, frame.from_user_id if frame.from == "group" else frame.from)
+        log.debugf("ignoring %v from %s", header.type, sender if !from_server else "server")
     }
+    return .None
 }
