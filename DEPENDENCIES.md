@@ -3,6 +3,9 @@
 `teaparttyd` (the daemon) uses `core:sys/linux`, so it builds and runs on Linux only. The browser
 client (`teapartty.wasm`) builds on Linux or macOS.
 
+On Linux, `scripts/dependencies.sh` checks everything below, says what to install for anything missing, and then
+installs the Node packages. It doesn't install system packages itself.
+
 ## Build dependencies
 
 | | needed for | notes |
