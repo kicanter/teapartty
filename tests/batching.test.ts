@@ -17,7 +17,7 @@ test("a burst of output arrives complete and in order, batched into Outputs of a
     assert.ok(Math.max(...sizes) <= 32 * 1024, `largest Output was ${Math.max(...sizes)} bytes`);
     assert.ok(Math.max(...sizes) > 4096, "no Output coalesced more than one 4 KiB read");
     outputs.forEach((m, i) => assert.equal(m.seq, outputs[0].seq + i, "seq has a gap or is out of order"));
-    // bash prints an escape sequence (end of bracketed paste) and a carriage return right before the
+    // The shell prints escape sequences (e.g. the end of bracketed paste) and carriage returns right before the
     // command's output.
     const text = kieran.output().replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     const lines = text.split("\n").map(line => line.replace(/\r/g, "")).filter(line => /^\d+$/.test(line));

@@ -4,13 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { DAEMON, exited, track, until } from "./harness.ts";
+import { DAEMON, SHELL_ENV, exited, track, until } from "./harness.ts";
 
 // Starts --local under script(1) and returns a way to type and the combined output so far.
 function local(useTerminal = true) {
+    const env = { ...process.env, ...SHELL_ENV };
     const child = track(useTerminal
-        ? spawn("script", ["-qec", `${DAEMON} --local`, "/dev/null"], { stdio: ["pipe", "pipe", "pipe"] })
-        : spawn(DAEMON, ["--local"], { stdio: ["pipe", "pipe", "pipe"] }));
+        ? spawn("script", ["-qec", `${DAEMON} --local`, "/dev/null"], { env, stdio: ["pipe", "pipe", "pipe"] })
+        : spawn(DAEMON, ["--local"], { env, stdio: ["pipe", "pipe", "pipe"] }));
     let output = "";
     child.stdout!.on("data", chunk => { output += chunk; });
     child.stderr!.on("data", chunk => { output += chunk; });
@@ -31,7 +32,8 @@ test("the shell sees the PTY size, colors pass through, and the terminal answers
     session.type("stty size\r");
     await session.waitFor("32 120");
     // A cursor-position query only gets an answer if libghostty-vt's reply reaches the PTY.
-    session.type('printf "\\033[6n"; IFS= read -rs -t 2 -d R pos; echo "cursor-report=${pos#*[}"\r');
+    // `\[` because zsh treats a bare `[` in a pattern as the start of a bracket expression.
+    session.type('printf "\\033[6n"; IFS= read -rs -t 2 -d R pos; echo "cursor-report=${pos#*\\[}"\r');
     await session.waitFor("cursor-report=");
     assert.match(session.output(), /cursor-report=\d+;\d+/);
     session.type("exit\r");
@@ -71,5 +73,6 @@ test("if our stdin ends first, the shell is hung up instead of left waiting", as
     await prompt();
     session.child.stdin!.end();
     assert.equal(await exited(session.child), 0);
-    assert.match(session.output(), /shell exited with status 129/); // 128 + SIGHUP
+    // The shell ends on the hangup: bash dies from SIGHUP (129, 128 + SIGHUP), zsh catches it and exits with 1.
+    assert.match(session.output(), /shell exited with status [1-9]/);
 });

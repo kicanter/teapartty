@@ -7,6 +7,7 @@
 #   WEB_PORT page port (default 8081)
 #   HOST     interface both listen on (default 127.0.0.1)
 #   LOG      debug to log every message in the emulator, not summaries of input and output
+#   SESSION_SHELL  the shell to share, a path or a name on PATH (default zsh)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -44,3 +44,29 @@ test("losing the connection mid-session exits with Connection_Lost (7)", async (
     emulator.kill("SIGKILL");
     assert.equal(await exited(daemon.process), 7, daemon.log());
 });
+
+test("the shell is zsh by default, SESSION_SHELL picks another, and a bad one exits with Usage (2)", async () => {
+    const port = freePort();
+    await startEmulator(port);
+
+    const zsh = await startDaemon(port, "default-shell", "kieran", { SESSION_SHELL: "" }); // empty means unset
+    const kieran = await connectUser(port, "default-shell", "kieran");
+    await kieran.type("echo zsh=${ZSH_VERSION:+yes}-$((1+1))\r", 1);
+    await kieran.waitForOutput("zsh=yes-2");
+    await kieran.type("exit\r", 1);
+    assert.equal(await exited(zsh.process), 0, zsh.log());
+
+    const bash = await startDaemon(port, "bash-shell", "kieran", { SESSION_SHELL: "bash" });
+    assert.match(bash.log(), /shell pid \d+ \(\/\S+\/bash\)/);
+    const host = await connectUser(port, "bash-shell", "kieran");
+    await host.type("echo bash=${BASH_VERSION:+yes}-$((2+2))\r", 1);
+    await host.waitForOutput("bash=yes-4");
+    await host.type("exit\r", 1);
+    assert.equal(await exited(bash.process), 0, bash.log());
+
+    const missing = track(spawn(DAEMON, [], {
+        env: { ...process.env, WEBPUBSUB_URL: daemonUrl(port, "nowhere"), SESSION_ID: "nowhere", HOST_USER_ID: "kieran", SESSION_SHELL: "no-such-shell" },
+        stdio: "ignore",
+    }));
+    assert.equal(await exited(missing), 2);
+});

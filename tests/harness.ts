@@ -2,6 +2,9 @@
 // browsers will. Every process started here is killed when the test process exits.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
@@ -16,12 +19,19 @@ export const Type = {
     Output: 100, Snapshot: 101, Control_State: 102, Presence: 103, Reject: 104,
 } as const;
 
+// Environment for the daemon's shell (zsh by default): an empty zsh config, so tests neither depend on anyone's
+// dotfiles nor hit zsh's first-run wizard, which runs when there are no startup files at all.
+const zdotdir = mkdtempSync(join(tmpdir(), "teapartty-zsh-"));
+writeFileSync(join(zdotdir, ".zshrc"), "");
+export const SHELL_ENV = { ZDOTDIR: zdotdir };
+
 const children = new Set<ChildProcess>();
 const sockets = new Set<WebSocket>();
 // Stop everything this test file started, so the runner can finish.
 function cleanup() {
     for (const child of children) child.kill("SIGKILL");
     for (const socket of sockets) socket.terminate();
+    rmSync(zdotdir, { recursive: true, force: true });
 }
 after(cleanup);
 process.on("exit", cleanup);
@@ -74,7 +84,7 @@ export type Daemon = { process: ChildProcess; log: () => string };
 // Starts teaparttyd for a session and waits until it has joined its group.
 export async function startDaemon(port: number, session: string, host: string, env: Record<string, string> = {}): Promise<Daemon> {
     const child = track(spawn(DAEMON, [], {
-        env: { ...process.env, WEBPUBSUB_URL: daemonUrl(port, session), SESSION_ID: session, HOST_USER_ID: host, ...env },
+        env: { ...process.env, ...SHELL_ENV, WEBPUBSUB_URL: daemonUrl(port, session), SESSION_ID: session, HOST_USER_ID: host, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     }));
     let log = "";

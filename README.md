@@ -33,7 +33,8 @@ devcontainer/run.sh make demo
 This starts the emulator (port 8080), the page server (8081), and `teaparttyd` for session `demo` hosted by `kieran`, and
 prints the page URLs. Open the host URL and another one for every user you want to emulate (with any `user=`) in
 separate tabs. The `user` parameter is who you are. The host's window sets the terminal size and the host can give and
-reclaim control.
+reclaim control. The shared shell is zsh, or whatever `SESSION_SHELL` names (e.g. `SESSION_SHELL=bash make demo`).
+
 Typing `exit` in the shell ends the session.
 
 From another machine, tunnel both ports and open the same URLs:

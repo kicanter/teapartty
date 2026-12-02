@@ -69,13 +69,14 @@ run_local :: proc() -> Result {
     if !has_size {cols, rows = DEFAULT_COLS, DEFAULT_ROWS}
 
     // Start shell on pty new pty
-    argv := []cstring{"/bin/bash", "-l", nil} // TODO: make shell configurable?
+    argv, shell_ok := shell_argv(context.temp_allocator)
+    if !shell_ok {return .Usage}
     pty, err := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
     if err != .None {
         log.errorf("couldn't start the shell on a PTY: %v", err)
         return .Pty_Failed
     }
-    log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
+    log.infof("shell pid %d (%s) on a %dx%d PTY", pty.pid, argv[0], cols, rows)
 
     term, res := new_terminal(cols, rows, pty)
     if res != .Success {
@@ -135,6 +136,41 @@ new_terminal :: proc(cols, rows: u16, pty: Pty) -> (term: ghostty.Terminal, res:
     ghostty.terminal_set(term, .Userdata, rawptr(uintptr(pty.master)))
     ghostty.terminal_set(term, .Write_Pty, rawptr(write_pty))
     return term, .Success
+}
+
+DEFAULT_SHELL :: "zsh"
+
+// The shell to run on the PTY: SESSION_SHELL (a path, or a name looked up on PATH), zsh by default. It starts as a
+// login shell. Nil-terminated for execve, which doesn't search PATH itself.
+shell_argv :: proc(allocator := context.allocator) -> (argv: []cstring, ok: bool) {
+    shell := os.get_env("SESSION_SHELL", allocator)
+    if shell == "" {shell = DEFAULT_SHELL}
+    path, found := find_executable(shell, allocator)
+    if !found {
+        log.errorf("SESSION_SHELL: %q isn't an executable path or a program on PATH", shell)
+        return nil, false
+    }
+    argv = make([]cstring, 3, allocator)
+    argv[0] = strings.clone_to_cstring(path, allocator)
+    argv[1] = "-l"
+    return argv, true
+}
+
+// `name` itself if it's a path, otherwise the first executable with that name in a PATH directory.
+find_executable :: proc(name: string, allocator := context.allocator) -> (path: string, ok: bool) {
+    if strings.contains_rune(name, '/') {return name, is_executable(name)}
+    search := os.get_env("PATH", context.temp_allocator)
+    for directory in strings.split_iterator(&search, ":") {
+        if directory == "" {continue}
+        candidate := strings.concatenate({directory, "/", name}, allocator)
+        if is_executable(candidate) {return candidate, true}
+        delete(candidate, allocator)
+    }
+    return "", false
+}
+
+is_executable :: proc(path: string) -> bool {
+    return linux.access(strings.clone_to_cstring(path, context.temp_allocator), linux.X_OK) == .NONE
 }
 
 // Our environment with TERM set to what libghostty emulates, nil-terminated for execve.

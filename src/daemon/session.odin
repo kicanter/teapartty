@@ -52,6 +52,7 @@ Reject_Run :: struct {
 //                  ?user=...&role=...)
 //   SESSION_ID     the session (its groups are `s:<id>:in` and `s:<id>:out`)
 //   HOST_USER_ID   the user who owns the session
+//   SESSION_SHELL  optional: the shell to run, a path or a name on PATH (default zsh)
 run_session :: proc() -> Result {
     url := os.get_env("WEBPUBSUB_URL", context.allocator)
     session_id := os.get_env("SESSION_ID", context.allocator)
@@ -60,6 +61,9 @@ run_session :: proc() -> Result {
         log.error("WEBPUBSUB_URL, SESSION_ID, and HOST_USER_ID must all be set")
         return .Usage
     }
+    // Checked before connecting, so a bad SESSION_SHELL fails like the rest of the config.
+    argv, shell_ok := shell_argv(context.allocator)
+    if !shell_ok {return .Usage}
     in_group := fmt.aprintf("s:%s:in", session_id)
     out_group := fmt.aprintf("s:%s:out", session_id)
 
@@ -78,13 +82,12 @@ run_session :: proc() -> Result {
 
     // The default size until the host's client sends a Resize.
     cols, rows := u16(DEFAULT_COLS), u16(DEFAULT_ROWS)
-    argv := []cstring{"/bin/bash", "-l", nil}
     pty, perr := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
     if perr != .None {
         log.errorf("couldn't start the shell on a PTY: %v", perr)
         return .Pty_Failed
     }
-    log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
+    log.infof("shell pid %d (%s) on a %dx%d PTY", pty.pid, argv[0], cols, rows)
 
     // Init new terminal state
     term, res := new_terminal(cols, rows, pty)

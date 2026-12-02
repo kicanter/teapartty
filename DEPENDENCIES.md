@@ -29,7 +29,7 @@ packages with apt, pacman, or dnf, and the pinned Odin, Zig, and Node into `~/.l
 |---|---|
 | `libc` (glibc) | Odin's runtime |
 | `libstdc++` (with `libm.so.6`, `libgcc_s.so.1`) | libghostty's SIMD paths (simdutf, highway) |
-| `/bin/bash` | the shell run on the PTY |
+| `zsh`, or the shell named by `SESSION_SHELL` | the shell run on the PTY (started as a login shell) |
 
 ### `teapartty.wasm`
 
