@@ -6,6 +6,7 @@
 #   PORT     emulator port (default 8080)
 #   WEB_PORT page port (default 8081)
 #   HOST     interface both listen on (default 127.0.0.1)
+#   LOG      debug to log every message in the emulator, not summaries of input and output
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,8 +18,13 @@ HOST_USER=kieran
 
 trap 'kill $(jobs -p) 2> /dev/null' EXIT
 
-PORT="$PORT" node webpubsub-emulator/hub.ts &
-WEB_PORT="$WEB_PORT" node web/serve.ts &
+# Prefixes each line from a process, so the interleaved logs say where they came from.
+label() {
+    sed -u "s/^/[$1] /"
+}
+
+PORT="$PORT" node webpubsub-emulator/hub.ts 2>&1 | label emulator &
+WEB_PORT="$WEB_PORT" node web/serve.ts 2>&1 | label web &
 sleep 0.5
 
 page="http://127.0.0.1:$WEB_PORT/?session=$SESSION&host=$HOST_USER&pubsub=ws://127.0.0.1:$PORT"
@@ -27,4 +33,4 @@ echo "others: $page&user=harry (any user id)"
 
 roles="role=webpubsub.joinLeaveGroup.s:$SESSION:in&role=webpubsub.sendToGroup.s:$SESSION:out"
 WEBPUBSUB_URL="ws://127.0.0.1:$PORT/client/hubs/teapartty?user=sh:$SESSION&$roles" \
-    SESSION_ID="$SESSION" HOST_USER_ID="$HOST_USER" build/teaparttyd
+    SESSION_ID="$SESSION" HOST_USER_ID="$HOST_USER" build/teaparttyd 2>&1 | label daemon

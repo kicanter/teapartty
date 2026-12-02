@@ -4,6 +4,10 @@
 //
 // Clients connect to ws://127.0.0.1:<port>/client/hubs/<hub>?user=<id>&role=<role>&role=...
 // Default port is 8080, default host is 127.0.0.1
+//
+// Logs connections, joins, and every protocol message with its fields. Input, Output, and Reject come once per
+// keystroke, so by default runs of them are summarized instead (one line per sender, group, and type, after a
+// second without any or when something else is logged). LOG=debug logs each of those too.
 
 import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -11,12 +15,16 @@ import { WebSocketServer, type WebSocket } from "ws";
 const SUBPROTOCOL = "json.webpubsub.azure.v1";
 const HOST = process.env.HOST ?? "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 8080);
+const VERBOSE = process.env.LOG === "debug";
 
 // Message type numbers from src/libteapartty/lib.odin
 const MESSAGE_TYPE_NAMES: Record<number, string> = {
     1: "input", 2: "resize", 3: "control_request", 4: "snapshot_request", 5: "hello", 6: "user_left",
     7: "output", 8: "snapshot", 9: "control_state", 10: "presence", 11: "reject",
 };
+const CONTROL_OPS: Record<number, string> = { 1: "give", 2: "reclaim" };
+const CONTROL_REASONS: Record<number, string> = { 1: "initial", 2: "given", 3: "reclaimed", 4: "controller_left" };
+const REJECT_REASONS: Record<number, string> = { 1: "not_controller", 2: "stale_epoch" };
 const PROTOCOL_VERSION = 1;
 // emulator "creates" this message since this would typically be handled by Azure Functions
 const USER_LEFT = Number(Object.keys(MESSAGE_TYPE_NAMES).find(type => MESSAGE_TYPE_NAMES[Number(type)] === "user_left"));
@@ -46,10 +54,80 @@ function ack(connection: Connection, ackId: number | undefined, error?: { name: 
     send(connection, error ? { type: "ack", ackId, success: false, error } : { type: "ack", ackId, success: true });
 }
 
-function describe(data: unknown): string {
-    const type = (data as { type?: number } | null)?.type;
-    return type === undefined ? "" : ` ${MESSAGE_TYPE_NAMES[type] ?? `type ${type}`}`;
+// --- logging ---
+
+function print(line: string) {
+    console.log(`${new Date().toISOString().slice(11, 23)} ${line}`);
 }
+
+function log(line: string) {
+    flushSummaries();
+    print(line);
+}
+
+function bytes(base64: unknown): number {
+    return typeof base64 === "string" ? Buffer.from(base64, "base64").length : 0;
+}
+
+function size(count: number): string {
+    return count < 1024 ? `${count} B` : `${(count / 1024).toFixed(1)} KiB`;
+}
+
+// A protocol message's type and the fields worth seeing, e.g. "control_state kieran epoch 3 reclaimed".
+function describe(data: any): string {
+    const type = data?.type;
+    if (type === undefined) return "(not a protocol message)";
+    const name = MESSAGE_TYPE_NAMES[type] ?? `type ${type}`;
+    switch (name) {
+    case "input": return `${name} epoch ${data.epoch} seq ${data.seq} ${size(bytes(data.base64))}`;
+    case "output": return `${name} seq ${data.seq} ${size(bytes(data.base64))}`;
+    case "reject": return `${name} for ${data.userId} seq ${data.seq} ${REJECT_REASONS[data.reason] ?? data.reason}`;
+    case "resize": return `${name} ${data.cols}x${data.rows}`;
+    case "control_request": return `${name} ${CONTROL_OPS[data.op] ?? data.op}${data.userId ? ` ${data.userId}` : ""}`;
+    case "control_state": return `${name} ${data.controller} epoch ${data.epoch} ${CONTROL_REASONS[data.reason] ?? data.reason}`;
+    case "snapshot": return `${name} for ${data.target} seq ${data.seq} ${data.cols}x${data.rows} ${size(bytes(data.base64))}`;
+    case "user_left": return `${name} ${data.userId}`;
+    case "hello": return `${name} ${data.name ?? ""} ${data.color ?? ""}`.trimEnd();
+    default: return name;
+    }
+}
+
+// Runs of high-volume messages, summarized: one entry per sender, group, and type (and reject reason).
+type Summary = { count: number; firstSeq: number; lastSeq: number; bytes: number };
+const summaries = new Map<string, Summary>();
+let summaryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function summarize(from: string, group: string, data: any) {
+    const name = MESSAGE_TYPE_NAMES[data.type];
+    const key = name === "reject"
+        ? `${from} -> ${group} reject for ${data.userId} ${REJECT_REASONS[data.reason] ?? data.reason}`
+        : `${from} -> ${group} ${name}`;
+    const summary = summaries.get(key) ?? { count: 0, firstSeq: data.seq, lastSeq: data.seq, bytes: 0 };
+    summary.count++;
+    summary.lastSeq = data.seq;
+    summary.bytes += bytes(data.base64);
+    summaries.set(key, summary);
+    clearTimeout(summaryTimer);
+    summaryTimer = setTimeout(flushSummaries, 1000);
+    summaryTimer.unref();
+}
+
+function flushSummaries() {
+    for (const [key, summary] of summaries) {
+        const seqs = summary.firstSeq === summary.lastSeq ? `seq ${summary.firstSeq}` : `seq ${summary.firstSeq}-${summary.lastSeq}`;
+        const total = summary.bytes > 0 ? `, ${size(summary.bytes)}` : "";
+        print(`${key} x${summary.count} (${seqs}${total})`);
+    }
+    summaries.clear();
+}
+
+function logMessage(from: string, group: string, data: any) {
+    const name = MESSAGE_TYPE_NAMES[data?.type];
+    if (!VERBOSE && (name === "input" || name === "output" || name === "reject")) summarize(from, group, data);
+    else log(`${from} -> ${group} ${describe(data)}`);
+}
+
+// --- the service ---
 
 // Delivers a group message to every connection in the group except, with noEcho, the sender.
 function publish(group: string, data: unknown, dataType: string, fromUserId: string, except?: Connection) {
@@ -80,14 +158,14 @@ function handle(connection: Connection, frame: any) {
         }
         if (frame.type === "joinGroup") join(connection, frame.group);
         else leave(connection, frame.group);
-        console.log(`${connection.userId} ${frame.type} ${frame.group}`);
+        log(`${connection.userId} ${frame.type} ${frame.group}`);
         return ack(connection, frame.ackId);
     }
     case "sendToGroup": {
         if (!allowed(connection, "sendToGroup", frame.group)) {
             return ack(connection, frame.ackId, { name: "Forbidden", message: `no permission to send to ${frame.group}` });
         }
-        console.log(`${connection.userId} -> ${frame.group}${describe(frame.data)}`);
+        logMessage(connection.userId, frame.group, frame.data);
         publish(frame.group, frame.data, frame.dataType ?? "json", connection.userId, frame.noEcho ? connection : undefined);
         return ack(connection, frame.ackId);
     }
@@ -95,7 +173,7 @@ function handle(connection: Connection, frame: any) {
         return send(connection, { type: "pong" });
     default:
         // The real service closes the connection on frames it doesn't understand.
-        console.log(`${connection.userId} sent an unsupported frame; closing`);
+        log(`${connection.userId} sent an unsupported frame; closing`);
         connection.socket.close(1008, "unsupported frame");
     }
 }
@@ -106,7 +184,7 @@ function userLeft(connection: Connection) {
         const session = /^s:(.+):out$/.exec(group);
         if (!session) continue;
         const data = { version: PROTOCOL_VERSION, type: USER_LEFT, userId: connection.userId };
-        console.log(`(functions) ${connection.userId} left -> s:${session[1]}:in user_left`);
+        logMessage("(functions)", `s:${session[1]}:in`, data);
         // Sent through the server API, so it arrives `from: "server"` with no fromUserId; that's how
         // the daemon tells it apart from anything a user could send.
         for (const target of groups.get(`s:${session[1]}:in`) ?? []) {
@@ -139,7 +217,7 @@ sockets.on("connection", (socket, request) => {
         groups: new Set(),
         socket,
     };
-    console.log(`${userId} connected (${connection.id}, roles: ${connection.roles.join(" ") || "none"})`);
+    log(`${userId} connected (${connection.id}, roles: ${connection.roles.join(" ") || "none"})`);
     send(connection, { type: "system", event: "connected", userId, connectionId: connection.id });
 
     socket.on("message", raw => {
@@ -154,12 +232,12 @@ sockets.on("connection", (socket, request) => {
     });
 
     socket.on("close", () => {
-        console.log(`${userId} disconnected (${connection.id})`);
+        log(`${userId} disconnected (${connection.id})`);
         userLeft(connection);
         for (const group of [...connection.groups]) leave(connection, group);
     });
 });
 
 server.listen(PORT, HOST, () => {
-    console.log(`Web PubSub emulator listening on ws://${HOST}:${PORT}/client/hubs/<hub>`);
+    log(`Web PubSub emulator listening on ws://${HOST}:${PORT}/client/hubs/<hub>${VERBOSE ? " (LOG=debug)" : ""}`);
 });
