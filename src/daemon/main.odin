@@ -150,7 +150,7 @@ shell_env :: proc(allocator := context.allocator) -> []cstring {
 }
 
 // Write_Pty effect: libghostty calls this during terminal_vt_write with replies for the program.
-write_pty :: proc "c" (terminal: ghostty.Terminal, userdata: rawptr, data: [^]u8, len: c.size_t) {
+write_pty: ghostty.Write_Pty_Fn : proc "c" (terminal: ghostty.Terminal, userdata: rawptr, data: [^]u8, len: c.size_t) {
     linux.write(linux.Fd(uintptr(userdata)), data[:len])
 }
 
