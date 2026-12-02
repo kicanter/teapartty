@@ -13,7 +13,7 @@ const EMULATOR = `${ROOT}webpubsub-emulator/hub.ts`;
 // Message types, from src/libteapartty/lib.odin.
 export const Type = {
     Input: 1, Resize: 2, Control_Request: 3, Snapshot_Request: 4, Hello: 5, User_Left: 6,
-    Output: 7, Snapshot: 8, Control_State: 9, Presence: 10, Reject: 11,
+    Output: 100, Snapshot: 101, Control_State: 102, Presence: 103, Reject: 104,
 } as const;
 
 const children = new Set<ChildProcess>();

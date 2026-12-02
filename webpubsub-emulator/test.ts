@@ -56,7 +56,7 @@ test("user input reaches the daemon, stamped with the sender", async () => {
 });
 
 test("daemon output reaches every user", async () => {
-    const output = { version: 1, type: 7, seq: 1, base64: "aGkK" };
+    const output = { version: 1, type: 100, seq: 1, base64: "aGkK" };
     assert.equal((await daemon.request({ type: "sendToGroup", group: OUT, dataType: "json", data: output })).success, true);
     assert.deepEqual((await kieran.next()).data, output);
     assert.deepEqual((await harry.next()).data, output);

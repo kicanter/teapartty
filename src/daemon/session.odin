@@ -8,6 +8,7 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:reflect"
 import "core:strings"
 import "core:sys/linux"
 import "core:time"
@@ -281,15 +282,21 @@ end_reject_run :: proc(session: ^Session) {
 
 // Handles one message from the `in` group (or from the server). Only a failed publish is an error.
 handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub_Error {
-    header, ok := decode_data(lib.Header, raw, context.temp_allocator)
+    header, ok := decode_data(lib.In_Header, raw, context.temp_allocator)
     if !ok {return .None}
     // Users' messages come through the group, stamped by the service with who sent them. Messages from Azure Functions
     // come from the server and have no sender.
     from_server := frame.from == "server"
     sender := frame.from_user_id
     if !from_server && (frame.from != "group" || frame.group != session.in_group) {return .None}
+    who := sender if !from_server else "server"
+    // A number that isn't an In_Message_Type (e.g. an `out` type sent to `in`) would match no case below.
+    if !reflect.enum_value_has_name(header.type) {
+        log.debugf("ignoring a message of type %d from %s, which isn't sent on `in`", u8(header.type), who)
+        return .None
+    }
 
-    #partial switch header.type {
+    switch header.type {
     case .Input:
         if from_server {return .None}
         input, input_ok := decode_data(lib.Input, raw, context.temp_allocator)
@@ -308,7 +315,7 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         }
         request, request_ok := decode_data(lib.Control_Request, raw, context.temp_allocator)
         if !request_ok {return .None}
-        #partial switch request.op {
+        switch request.op {
         case .Give:
             if request.user_id != "" && request.user_id != session.controller {
                 return change_controller(session, request.user_id, .Given)
@@ -317,6 +324,8 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
             if session.controller != session.host {
                 return change_controller(session, session.host, .Reclaimed)
             }
+        case .Invalid:
+            log.debugf("ignoring a control request with no op from %s", sender)
         }
     case .Resize:
         // The PTY follows the host's terminal size and everyone else sees it scaled.
@@ -342,7 +351,7 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
     case .User_Left:
         // Only Azure Functions can say a user left. A user claiming it is ignored.
         if !from_server {
-            log.warnf("ignoring a user_left from %s; only Azure Functions sends those", sender)
+            log.warnf("ignoring a user_left from %s (only Azure Functions sends those)", sender)
             return .None
         }
         left, left_ok := decode_data(lib.User_Left, raw, context.temp_allocator)
@@ -351,8 +360,11 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         if left.user_id == session.controller && session.controller != session.host {
             return change_controller(session, session.host, .Controller_Left)
         }
-    case:
-        log.debugf("ignoring %v from %s", header.type, sender if !from_server else "server")
+    case .Hello:
+        // TODO: Names and colors come with presence, which isn't implemented yet.
+        log.debugf("ignoring a hello from %s", who)
+    case .Invalid:
+        log.debugf("ignoring a message with no type from %s", who)
     }
     return .None
 }

@@ -22,27 +22,37 @@ log_level :: proc() -> log.Level {
 
 PROTOCOL_VERSION :: 1
 
-Message_Type :: enum u8 {
+// Messages clients (and Azure Functions) send the daemon, on `in`. Values may range from 1-99 inclusive.
+In_Message_Type :: enum u8 {
     Invalid          = 0,
-    // clients -> daemon (`in`)
     Input            = 1,
     Resize           = 2,
     Control_Request  = 3,
     Snapshot_Request = 4,
     Hello            = 5,
     User_Left        = 6,
-    // daemon -> clients (`out`)
-    Output           = 7,
-    Snapshot         = 8,
-    Control_State    = 9,
-    Presence         = 10,
-    Reject           = 11,
 }
 
-// Common to every message.
-Header :: struct {
+// Messages the daemon sends clients, on `out`. Values may range from 100+ inclusive.
+Out_Message_Type :: enum u8 {
+    Invalid       = 0,
+    Output        = 100,
+    Snapshot      = 101,
+    Control_State = 102,
+    Presence      = 103,
+    Reject        = 104,
+}
+
+// Common to every message on `in`.
+In_Header :: struct {
     version: int,
-    type:    Message_Type,
+    type:    In_Message_Type,
+}
+
+// Common to every message on `out`.
+Out_Header :: struct {
+    version: int,
+    type:    Out_Message_Type,
 }
 
 // --- clients -> daemon (`in`) ---
@@ -50,7 +60,7 @@ Header :: struct {
 // Keystrokes, already encoded as terminal bytes. Only accepted from the controller, and only if
 // `epoch` is the current one.
 Input :: struct {
-    using _: Header,
+    using _: In_Header,
     epoch:   u64,
     seq:     u64,
     base64:  string,
@@ -58,7 +68,7 @@ Input :: struct {
 
 // Host-only: the host's terminal size, which is the PTY size.
 Resize :: struct {
-    using _: Header,
+    using _: In_Header,
     cols:    u16,
     rows:    u16,
 }
@@ -72,26 +82,26 @@ Control_Op :: enum u8 {
 
 // Host-only: change who has control.
 Control_Request :: struct {
-    using _: Header,
+    using _: In_Header,
     op:      Control_Op,
     user_id: string `json:"userId,omitempty"`,
 }
 
 // Any user: request the current screen (on join, or after missing output).
 Snapshot_Request :: struct {
-    using _: Header,
+    using _: In_Header,
 }
 
 // How a user wants to be shown.
 Hello :: struct {
-    using _: Header,
+    using _: In_Header,
     name:    string,
     color:   string,
 }
 
 // Sent by Azure Functions when a user's connection closes.
 User_Left :: struct {
-    using _: Header,
+    using _: In_Header,
     user_id: string `json:"userId"`,
 }
 
@@ -99,7 +109,7 @@ User_Left :: struct {
 
 // PTY output. `seq` increases by one per message, so a client can spot a gap and resync.
 Output :: struct {
-    using _: Header,
+    using _: Out_Header,
     seq:     u64,
     base64:  string,
 }
@@ -108,7 +118,7 @@ Output :: struct {
 // - `target` is a user id or "*" for everyone
 // - `seq` is the last `Output.seq` it includes
 Snapshot :: struct {
-    using _: Header,
+    using _: Out_Header,
     seq:     u64,
     target:  string,
     cols:    u16,
@@ -127,7 +137,7 @@ Control_Reason :: enum u8 {
 
 // Who has control now. `epoch` increases on every change.
 Control_State :: struct {
-    using _:    Header,
+    using _:    Out_Header,
     controller: string,
     epoch:      u64,
     reason:     Control_Reason,
@@ -143,7 +153,7 @@ User :: struct {
 
 // List of users in session.
 Presence :: struct {
-    using _: Header,
+    using _: Out_Header,
     users:   []User,
 }
 
@@ -156,20 +166,28 @@ Reject_Reason :: enum u8 {
 
 // Input that was dropped, sent back so the sender knows why.
 Reject :: struct {
-    using _: Header,
+    using _: Out_Header,
     user_id: string `json:"userId"`, // user whose input was dropped
     seq:     u64, // the rejected Input's seq
     reason:  Reject_Reason,
 }
 
-// Reads `version` and `type` to establish the header and pick the struct to decode the message into.
-decode_header :: proc(data: []u8, allocator := context.allocator) -> (header: Header, err: json.Unmarshal_Error) {
+// Reads `version` and `type` (`Header` is In_Header or Out_Header) to pick the struct to decode the message into.
+decode_header :: proc(
+    $Header: typeid,
+    data: []u8,
+    allocator := context.allocator,
+) -> (
+    header: Header,
+    err: json.Unmarshal_Error,
+) where Header == In_Header ||
+    Header == Out_Header {
     err = json.unmarshal(data, &header, allocator = allocator)
     return
 }
 
-// The `Message_Type` for a message struct. Resolved at comptime.
-message_type :: proc($T: typeid) -> Message_Type {
+// The `In_Message_Type` for a message struct sent on `in`. Resolved at comptime.
+in_message_type :: proc($T: typeid) -> In_Message_Type {
     when T == Input {
         return .Input
     } else when T == Resize {
@@ -182,7 +200,14 @@ message_type :: proc($T: typeid) -> Message_Type {
         return .Hello
     } else when T == User_Left {
         return .User_Left
-    } else when T == Output {
+    } else {
+        #panic("not a message sent on `in`")
+    }
+}
+
+// The `Out_Message_Type` for a message struct sent on `out`. Resolved at comptime.
+out_message_type :: proc($T: typeid) -> Out_Message_Type {
+    when T == Output {
         return .Output
     } else when T == Snapshot {
         return .Snapshot
@@ -193,7 +218,7 @@ message_type :: proc($T: typeid) -> Message_Type {
     } else when T == Reject {
         return .Reject
     } else {
-        #panic("not a protocol message")
+        #panic("not a message sent on `out`")
     }
 }
 
@@ -201,7 +226,11 @@ message_type :: proc($T: typeid) -> Message_Type {
 with_header :: proc(message: $T) -> T {
     message := message
     message.version = PROTOCOL_VERSION
-    message.type = message_type(T)
+    when type_of(message.type) == In_Message_Type {
+        message.type = in_message_type(T)
+    } else {
+        message.type = out_message_type(T)
+    }
     return message
 }
 

@@ -5,6 +5,7 @@ package libteapartty
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:reflect"
 import "core:testing"
 
 // encode fills in version and type. Messages encode with enums as their pinned numbers and the expected field names, and decode back.
@@ -17,17 +18,17 @@ test_protocol_round_trip :: proc(t: ^testing.T) {
     }
     data, merr := encode(out, context.temp_allocator)
     testing.expect_value(t, merr, nil)
-    testing.expect_value(t, string(data), `{"version":1,"type":9,"controller":"harry","epoch":7,"reason":2}`)
+    testing.expect_value(t, string(data), `{"version":1,"type":102,"controller":"harry","epoch":7,"reason":2}`)
 
-    header, herr := decode_header(data, context.temp_allocator)
+    header, herr := decode_header(Out_Header, data, context.temp_allocator)
     testing.expect_value(t, herr, nil)
-    testing.expect_value(t, header, Header{version = 1, type = .Control_State})
+    testing.expect_value(t, header, Out_Header{version = 1, type = .Control_State})
 
     back: Control_State
     testing.expect_value(t, json.unmarshal(data, &back, allocator = context.temp_allocator), nil)
     testing.expect_value(t, back.controller, out.controller)
     testing.expect_value(t, back.epoch, out.epoch)
-    testing.expect_value(t, back.type, Message_Type.Control_State)
+    testing.expect_value(t, back.type, Out_Message_Type.Control_State)
 }
 
 // JSON names that differ from the Odin field names, fields left out when empty, and decoding text the
@@ -53,13 +54,18 @@ test_protocol_fields :: proc(t: ^testing.T) {
         json.unmarshal(transmute([]u8)string(in_msg), &input, allocator = context.temp_allocator),
         nil,
     )
-    testing.expect_value(t, input.type, Message_Type.Input)
+    testing.expect_value(t, input.type, In_Message_Type.Input)
     testing.expect_value(t, input.epoch, 3)
     testing.expect_value(t, input.base64, "bHMK")
 
     // A missing `type` decodes to Invalid rather than a real type.
-    header, _ := decode_header(transmute([]u8)string(`{"version":1}`), context.temp_allocator)
-    testing.expect_value(t, header.type, Message_Type.Invalid)
+    header, _ := decode_header(In_Header, transmute([]u8)string(`{"version":1}`), context.temp_allocator)
+    testing.expect_value(t, header.type, In_Message_Type.Invalid)
+
+    // Each direction's types have their own numbers: an `out` type decoded as an `in` header isn't any In_Message_Type.
+    wrong_way, _ := decode_header(In_Header, transmute([]u8)string(`{"version":1,"type":100}`), context.temp_allocator)
+    testing.expect(t, !reflect.enum_value_has_name(wrong_way.type))
+    testing.expect(t, reflect.enum_value_has_name(In_Message_Type.User_Left))
 
     // Logs show names, not numbers.
     testing.expect_value(t, fmt.tprintf("%v", input.type), "Input")
@@ -68,6 +74,6 @@ test_protocol_fields :: proc(t: ^testing.T) {
 // encode overrides a wrong version or type rather than sending it.
 @(test)
 test_encode_sets_header :: proc(t: ^testing.T) {
-    data, _ := encode(Output{version = 99, type = .Input, seq = 1, base64 = "aGk="}, context.temp_allocator)
-    testing.expect_value(t, string(data), `{"version":1,"type":7,"seq":1,"base64":"aGk="}`)
+    data, _ := encode(Output{version = 99, type = .Reject, seq = 1, base64 = "aGk="}, context.temp_allocator)
+    testing.expect_value(t, string(data), `{"version":1,"type":100,"seq":1,"base64":"aGk="}`)
 }

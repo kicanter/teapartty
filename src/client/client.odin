@@ -7,6 +7,7 @@ import "core:c"
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:log"
+import "core:reflect"
 import "core:strings"
 
 import "bindings:ghostty"
@@ -54,14 +55,19 @@ request_snapshot :: proc(client: ^Client) {
 
 // Handles one message from the session's `out` group.
 handle_message :: proc(client: ^Client, data: []u8) {
-    header: lib.Header
-    if json.unmarshal(data, &header, allocator = context.temp_allocator) != nil {return}
+    header, err := lib.decode_header(lib.Out_Header, data, context.temp_allocator)
+    if err != nil {return}
     if header.version != lib.PROTOCOL_VERSION {
         log.warnf("ignoring a version %d message", header.version)
         return
     }
+    // A number that isn't an Out_Message_Type (e.g. an `in` type) would match no case below.
+    if !reflect.enum_value_has_name(header.type) {
+        log.warnf("ignoring a message of type %d, which isn't sent on `out`", u8(header.type))
+        return
+    }
 
-    #partial switch header.type {
+    switch header.type {
     case .Output:
         output: lib.Output
         if json.unmarshal(data, &output, allocator = context.temp_allocator) != nil {return}
@@ -86,6 +92,10 @@ handle_message :: proc(client: ^Client, data: []u8) {
         reject: lib.Reject
         if json.unmarshal(data, &reject, allocator = context.temp_allocator) != nil {return}
         if reject.user_id == client.user_id {shell_rejected(int(reject.seq), int(reject.reason))}
+    case .Presence:
+        // TODO: Not sent by the daemon yet.
+    case .Invalid:
+        log.warn("ignoring a message with no type")
     }
 }
 
