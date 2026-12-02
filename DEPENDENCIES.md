@@ -3,8 +3,9 @@
 `teaparttyd` (the daemon) uses `core:sys/linux`, so it builds and runs on Linux only. The browser
 client (`teapartty.wasm`) builds on Linux or macOS.
 
-On Linux, `scripts/dependencies.sh` checks everything below, says what to install for anything missing, and then
-installs the Node packages. It doesn't install system packages itself.
+On Linux, `scripts/dependencies.sh` checks everything below and, after asking, installs what's missing: system
+packages with apt, pacman, or dnf, and the pinned Odin, Zig, and Node into `~/.local/share` (linked from
+`~/.local/bin`). Then it installs the Node packages. `--check` only reports, `--yes` skips the question.
 
 ## Build dependencies
 

@@ -1,23 +1,76 @@
 #!/usr/bin/env bash
 
-# Checks that this Linux machine has everything to build, test, and run teapartty (see DEPENDENCIES.md), then installs
-# the Node packages for web/, tests/, and webpubsub-emulator/. It never installs system packages, for anything missing
-# it prints what to install. The dev container (devcontainer/run.sh) has all needed deps already.
-#   Usage: scripts/dependencies.sh
+# Facilitates dependency installation for a new dev machine (Linux-only). It checks every dependency, shows what's
+# missing and how it would install it, asks, then installs:
+# - system packages with apt, pacman, or dnf (through sudo unless run as root)
+# - the pinned Odin, Zig, and (if the system's is missing or too old) Node, downloaded and checked against their
+#   SHA-256s, into ~/.local/share/<name>-<version> with links in ~/.local/bin
+# - the Node packages for web/, tests/, and webpubsub-emulator/
+#
+# NOTE: The dev container (devcontainer/run.sh) already has all needed deps.
+#
+#   Usage: scripts/dependencies.sh [--yes] [--check]
+#     --yes    install without asking
+#     --check  only check and report, install nothing (exits 1 if anything is missing)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+assume_yes=false
+check_only=false
+for argument in "$@"; do
+    case $argument in
+    --yes) assume_yes=true ;;
+    --check) check_only=true ;;
+    *) echo "usage: $0 [--yes] [--check]" >&2; exit 2 ;;
+    esac
+done
+
 if [[ $(uname -s) != Linux ]]; then
-    echo "error: teaparttyd builds and runs on Linux only; on other systems use devcontainer/run.sh" >&2
+    echo "error: teaparttyd builds and runs on Linux only. On other systems use devcontainer/run.sh (on Windows, from WSL2)." >&2
     exit 1
 fi
 
-# Versions pinned in devcontainer/Dockerfile, which also has the download URLs and SHA-256s.
-ODIN_VERSION=dev-2026-11
-ZIG_VERSION=0.17
+# Pinned toolchains, the same as devcontainer/Dockerfile. SHA-256s are from each project's release data.
+ODIN_RELEASE=dev-2026-11a
+ODIN_VERSION=dev-2026-11 # what `odin version` reports
+ZIG_RELEASE=0.17.1
+ZIG_VERSION=0.17 # libghostty-vt 1.0.2 needs 0.17.x
+NODE_RELEASE=v24.23.0
 NODE_MIN_MAJOR=23
 NODE_MIN_MINOR=6
+
+case $(uname -m) in
+x86_64)
+    odin_asset=odin-linux-amd64-$ODIN_RELEASE.tar.gz
+    odin_sha=65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618
+    zig_asset=zig-x86_64-linux-$ZIG_RELEASE.tar.xz
+    zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+    node_asset=node-$NODE_RELEASE-linux-x64.tar.xz
+    node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
+    ;;
+aarch64)
+    odin_asset=odin-linux-arm64-$ODIN_RELEASE.tar.gz
+    odin_sha=5bdba22447ea46a99765235e401c2ad83930f967f987aab1531ed76c3aa7ea3b
+    zig_asset=zig-aarch64-linux-$ZIG_RELEASE.tar.xz
+    zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+    node_asset=node-$NODE_RELEASE-linux-arm64.tar.xz
+    node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b
+    ;;
+*)
+    echo "error: no pinned toolchains for $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+odin_url=https://github.com/odin-lang/Odin/releases/download/$ODIN_RELEASE/$odin_asset
+zig_url=https://ziglang.org/download/$ZIG_RELEASE/$zig_asset
+node_url=https://nodejs.org/dist/$NODE_RELEASE/$node_asset
+
+SHARE_DIR=${XDG_DATA_HOME:-$HOME/.local/share}
+BIN_DIR=$HOME/.local/bin
+# Toolchains installed earlier by this script count, even before ~/.local/bin is on PATH.
+original_path=$PATH
+PATH=$BIN_DIR:$PATH
 
 if command -v apt-get > /dev/null; then
     package_manager=apt
@@ -29,113 +82,242 @@ else
     package_manager=unknown
 fi
 
-# The install hint for a system package, by package manager.
-install_hint() {
-    local apt_name=$1 pacman_name=$2 dnf_name=$3
+# The package that provides something, for this machine's package manager: package_for <apt> <pacman> <dnf>
+package_for() {
     case $package_manager in
-    apt) echo "sudo apt-get install $apt_name" ;;
-    pacman) echo "sudo pacman -S $pacman_name" ;;
-    dnf) echo "sudo dnf install $dnf_name" ;;
-    *) echo "install $apt_name (Debian name) with your package manager" ;;
+    apt) echo "$1" ;;
+    pacman) echo "$2" ;;
+    dnf) echo "$3" ;;
+    *) echo "$1" ;;
     esac
 }
 
-missing=0
-pass() { printf '  ok       %-12s %s\n' "$1" "$2"; }
-fail() {
-    printf '  MISSING  %-12s %s\n' "$1" "$2"
-    printf '           %-12s -> %s\n' "" "$3"
-    missing=$((missing + 1))
+# --- checks ---
+
+packages=()          # system packages to install
+optional_packages=() # installed if available (Chromium isn't packaged everywhere)
+toolchains=()        # odin, zig, node: downloaded
+problems=()          # missing things no install here can fix
+
+add_package() {
+    local package
+    for package in "$@"; do
+        [[ " ${packages[*]-} " == *" $package "* ]] || packages+=("$package")
+    done
 }
-optional() { printf '  optional %-12s %s\n' "$1" "$2"; printf '           %-12s -> %s\n' "" "$3"; }
 
-echo "Build and run:"
+report() { printf '  %-8s %-10s %s\n' "$1" "$2" "$3"; }
 
-if command -v odin > /dev/null; then
-    odin_version=$(odin version | awk '{print $3}')
-    if [[ $odin_version == "$ODIN_VERSION"* ]]; then
-        pass odin "$odin_version"
+check_all() {
+    packages=() optional_packages=() toolchains=() problems=()
+
+    if command -v odin > /dev/null && [[ $(odin version | awk '{print $3}') == "$ODIN_VERSION"* ]]; then
+        report ok odin "$(odin version | awk '{print $3}')"
     else
-        fail odin "found $odin_version, need $ODIN_VERSION" "download odin-linux-*-${ODIN_VERSION}a from github.com/odin-lang/Odin/releases"
+        report missing odin "need $ODIN_VERSION$(command -v odin > /dev/null && echo ", found $(odin version | awk '{print $3}')")"
+        toolchains+=(odin)
     fi
-else
-    fail odin "not found" "download odin-linux-*-${ODIN_VERSION}a from github.com/odin-lang/Odin/releases"
-fi
 
-if command -v "${ZIG:-zig}" > /dev/null; then
-    zig_version=$("${ZIG:-zig}" version)
-    if [[ $zig_version == "$ZIG_VERSION".* ]]; then
-        pass zig "$zig_version (only to build libghostty-vt)"
+    if command -v "${ZIG:-zig}" > /dev/null && [[ $("${ZIG:-zig}" version) == "$ZIG_VERSION".* ]]; then
+        report ok zig "$("${ZIG:-zig}" version)"
     else
-        fail zig "found $zig_version, libghostty-vt 1.0.2 needs $ZIG_VERSION.x" "download zig $ZIG_VERSION.x from ziglang.org/download (or set ZIG=/path/to/zig)"
+        report missing zig "need $ZIG_VERSION.x$(command -v "${ZIG:-zig}" > /dev/null && echo ", found $("${ZIG:-zig}" version)")"
+        toolchains+=(zig)
     fi
-else
-    fail zig "not found" "download zig $ZIG_VERSION.x from ziglang.org/download (or set ZIG=/path/to/zig)"
-fi
 
-if command -v clang > /dev/null; then
-    pass clang "$(clang --version | head -1)"
-else
-    fail clang "not found (Odin's linker driver)" "$(install_hint clang clang clang)"
-fi
-
-if command -v wasm-ld > /dev/null; then
-    pass wasm-ld "$(wasm-ld --version | head -1)"
-else
-    fail wasm-ld "not found (links teapartty.wasm)" "$(install_hint lld lld lld)"
-fi
-
-# teaparttyd links the system libcurl and uses its WebSocket API, which older builds leave out.
-if command -v curl-config > /dev/null; then
-    if curl-config --protocols | grep -qx WS; then
-        pass libcurl "$(curl-config --version), with WebSockets"
+    local node_ok=false
+    if command -v node > /dev/null; then
+        local node_major node_minor
+        IFS=. read -r node_major node_minor _ <<< "$(node --version | tr -d v)"
+        if ((node_major > NODE_MIN_MAJOR || (node_major == NODE_MIN_MAJOR && node_minor >= NODE_MIN_MINOR))); then
+            node_ok=true
+        fi
+    fi
+    if $node_ok; then
+        report ok node "$(node --version)"
     else
-        fail libcurl "$(curl-config --version) has no WebSocket support" "a libcurl >= 8.11 built with WebSockets, or use devcontainer/run.sh"
+        report missing node "need >= $NODE_MIN_MAJOR.$NODE_MIN_MINOR$(command -v node > /dev/null && echo ", found $(node --version)")"
+        # Arch's Node is current. Debian's and Amazon Linux's are too old, so it's downloaded there.
+        if [[ $package_manager == pacman ]]; then add_package nodejs npm; else toolchains+=(node); fi
     fi
-else
-    fail libcurl "development files not found (curl-config)" "$(install_hint libcurl4-openssl-dev curl libcurl-devel)"
-fi
 
-for tool in make curl tar sha256sum bash; do
-    if command -v $tool > /dev/null; then
-        pass $tool "$(command -v $tool)"
+    local tool package
+    for tool in clang wasm-ld make curl tar xz sha256sum; do
+        case $tool in
+        wasm-ld) package=lld ;;
+        xz) package=$(package_for xz-utils xz xz) ;;
+        sha256sum) package=coreutils ;;
+        *) package=$tool ;;
+        esac
+        if command -v $tool > /dev/null; then
+            report ok $tool "$(command -v $tool)"
+        else
+            report missing $tool "package $package"
+            add_package "$package"
+        fi
+    done
+
+    # The toolchain downloads (and libcurl at runtime) need CA certificates, which minimal images leave out.
+    if [[ -e /etc/ssl/certs/ca-certificates.crt || -e /etc/pki/tls/certs/ca-bundle.crt ]]; then
+        report ok certs "CA certificates"
     else
-        fail $tool "not found" "$(install_hint $tool $tool $tool)"
+        report missing certs "package ca-certificates"
+        add_package ca-certificates
     fi
-done
 
-if command -v node > /dev/null; then
-    node_version=$(node --version)
-    IFS=. read -r node_major node_minor _ <<< "${node_version#v}"
-    if ((node_major > NODE_MIN_MAJOR || (node_major == NODE_MIN_MAJOR && node_minor >= NODE_MIN_MINOR))); then
-        pass node "$node_version"
+    # teaparttyd links the system libcurl and uses its WebSocket API, which older builds leave out.
+    if command -v curl-config > /dev/null; then
+        if curl-config --protocols | grep -qx WS; then
+            report ok libcurl "$(curl-config --version), with WebSockets"
+        else
+            report missing libcurl "$(curl-config --version) was built without WebSockets"
+            problems+=("this distro's libcurl has no WebSocket support (needs >= 8.11 built with it), use devcontainer/run.sh")
+        fi
     else
-        fail node "found $node_version, need >= $NODE_MIN_MAJOR.$NODE_MIN_MINOR (runs TypeScript directly)" "download Node from nodejs.org"
+        package=$(package_for libcurl4-openssl-dev curl libcurl-devel)
+        report missing libcurl "development files (curl-config), package $package"
+        add_package "$package"
     fi
-else
-    fail node "not found" "download Node >= $NODE_MIN_MAJOR.$NODE_MIN_MINOR from nodejs.org"
-fi
 
-echo "Tests only:"
+    local chromium=${CHROMIUM:-/usr/bin/chromium}
+    if [[ -x $chromium ]]; then
+        report ok chromium "$chromium (browser tests only)"
+    elif command -v chromium-browser > /dev/null; then
+        # Fedora's name for it.
+        report ok chromium "$(command -v chromium-browser) (browser tests only, run them with CHROMIUM=$(command -v chromium-browser))"
+    else
+        report missing chromium "only the browser tests need it, or set CHROMIUM=/path/to/chrome"
+        optional_packages+=(chromium)
+    fi
+}
 
-chromium=${CHROMIUM:-/usr/bin/chromium}
-if [[ -x $chromium ]]; then
-    pass chromium "$chromium (browser tests)"
-else
-    optional chromium "not at $chromium; only the browser tests need it" "$(install_hint chromium chromium chromium), or set CHROMIUM=/path/to/chrome"
-fi
+echo "Checking dependencies:"
+check_all
 
-if ((missing > 0)); then
+if ((${#problems[@]} > 0)); then
     echo
-    echo "$missing missing; fix those and run this again. Or use devcontainer/run.sh, which has everything." >&2
+    for problem in "${problems[@]}"; do echo "error: $problem" >&2; done
     exit 1
+fi
+
+# --- installing ---
+
+if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
+    if [[ $package_manager == unknown ]] && ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
+        echo
+        echo "error: no apt, pacman, or dnf here. Install these yourself: ${packages[*]-} ${optional_packages[*]-}" >&2
+        exit 1
+    fi
+    if $check_only; then
+        echo
+        if ((${#packages[@]} + ${#toolchains[@]} > 0)); then
+            echo "Missing: ${packages[*]-} ${toolchains[*]-}" >&2
+            exit 1
+        fi
+        echo "Everything needed is installed (Chromium, for the browser tests, isn't)."
+        exit 0
+    fi
+
+    echo
+    echo "To install:"
+    if ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
+        echo "  with $package_manager: ${packages[*]-} ${optional_packages[*]-}"
+        if [[ $package_manager == pacman ]]; then
+            echo "    (as pacman -Syu, which also upgrades the system: Arch doesn't support installing without it)"
+        fi
+    fi
+    for toolchain in ${toolchains[@]+"${toolchains[@]}"}; do
+        case $toolchain in
+        odin) url=$odin_url directory=odin-$ODIN_RELEASE links="odin" ;;
+        zig) url=$zig_url directory=zig-$ZIG_RELEASE links="zig" ;;
+        node) url=$node_url directory=node-$NODE_RELEASE links="node npm npx" ;;
+        esac
+        echo "  $toolchain: $url"
+        echo "    into $SHARE_DIR/$directory, linked from $BIN_DIR"
+        for link in $links; do
+            if [[ -L $BIN_DIR/$link ]]; then
+                echo "    replaces $BIN_DIR/$link (now -> $(readlink "$BIN_DIR/$link"))"
+            elif [[ -e $BIN_DIR/$link ]]; then
+                echo "error: $BIN_DIR/$link exists and isn't a link, move it first" >&2
+                exit 1
+            fi
+        done
+    done
+    if ! $assume_yes; then
+        read -r -p "Install? [y/N] " answer
+        [[ $answer == [yY]* ]] || { echo "Nothing installed."; exit 1; }
+    fi
+
+    as_root() {
+        if ((EUID == 0)); then "$@"; else sudo "$@"; fi
+    }
+    install_packages() {
+        case $package_manager in
+        apt) as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" ;;
+        pacman) as_root pacman -Syu --needed --noconfirm "$@" ;;
+        dnf) as_root dnf install -y "$@" ;;
+        esac
+    }
+
+    if ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
+        if [[ $package_manager == apt ]]; then as_root apt-get update -q; fi
+        if ((${#packages[@]} > 0)); then install_packages "${packages[@]}"; fi
+        for package in ${optional_packages[@]+"${optional_packages[@]}"}; do
+            install_packages "$package" || echo "warning: couldn't install $package (optional), continuing" >&2
+        done
+    fi
+
+    # Downloads a toolchain archive, checks it, unpacks it into its own directory, and links its binaries.
+    install_toolchain() {
+        local url=$1 sha=$2 directory=$3
+        shift 3
+        local download
+        download=$(mktemp -d)
+        echo "downloading $url"
+        curl -fsSL -o "$download/archive" "$url"
+        echo "$sha  $download/archive" | sha256sum -c --quiet -
+        rm -rf "${SHARE_DIR:?}/$directory"
+        mkdir -p "$SHARE_DIR/$directory" "$BIN_DIR"
+        tar -xf "$download/archive" -C "$SHARE_DIR/$directory" --strip-components=1
+        rm -rf "$download"
+        local binary
+        for binary in "$@"; do
+            ln -sfn "$SHARE_DIR/$directory/$binary" "$BIN_DIR/$(basename "$binary")"
+        done
+    }
+    for toolchain in ${toolchains[@]+"${toolchains[@]}"}; do
+        case $toolchain in
+        odin) install_toolchain "$odin_url" "$odin_sha" "odin-$ODIN_RELEASE" odin ;;
+        zig) install_toolchain "$zig_url" "$zig_sha" "zig-$ZIG_RELEASE" zig ;;
+        node) install_toolchain "$node_url" "$node_sha" "node-$NODE_RELEASE" bin/node bin/npm bin/npx ;;
+        esac
+    done
+
+    echo
+    echo "Checking again:"
+    hash -r
+    check_all
+    if ((${#packages[@]} + ${#toolchains[@]} + ${#problems[@]} > 0)); then
+        echo "error: still missing ${packages[*]-} ${toolchains[*]-}" >&2
+        exit 1
+    fi
+fi
+
+if $check_only; then
+    echo
+    echo "Everything's installed."
+    exit 0
 fi
 
 echo
 echo "Installing Node packages:"
-for dir in web tests webpubsub-emulator; do
-    echo "  $dir"
-    (cd "$dir" && npm ci --silent)
+for directory in web tests webpubsub-emulator; do
+    echo "  $directory"
+    (cd "$directory" && npm ci --silent)
 done
+
 echo
+if [[ ":$original_path:" != *":$BIN_DIR:"* ]]; then
+    echo "Add $BIN_DIR to your PATH (e.g. in ~/.bashrc) so odin, zig, and node are found outside this script."
+fi
 echo "All set: make dev web, then make demo or (cd tests && npm test)."

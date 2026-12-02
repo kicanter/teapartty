@@ -93,7 +93,7 @@ handle_message :: proc(client: ^Client, data: []u8) {
         if json.unmarshal(data, &reject, allocator = context.temp_allocator) != nil {return}
         if reject.user_id == client.user_id {shell_rejected(int(reject.seq), int(reject.reason))}
     case .Presence:
-        // TODO: Not sent by the daemon yet.
+    // TODO: Not sent by the daemon yet.
     case .Invalid:
         log.warn("ignoring a message with no type")
     }
