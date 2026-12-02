@@ -1,0 +1,21 @@
+{
+  "name": "teapartty-tests",
+  "private": true,
+  "description": "End-to-end tests: teaparttyd over the Web PubSub emulator (run in the dev container, after `make dev`)",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 session.test.ts local.test.ts",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3"
+  }
+}

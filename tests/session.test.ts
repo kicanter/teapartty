@@ -1,0 +1,46 @@
+// teaparttyd in session mode, over the Web PubSub emulator.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { DAEMON, connectUser, daemonUrl, exited, freePort, startDaemon, startEmulator, track } from "./harness.ts";
+
+test("input from the host reaches the shell and its output comes back", async () => {
+    const port = freePort();
+    await startEmulator(port);
+    const daemon = await startDaemon(port, "relay", "kieran");
+    const kieran = await connectUser(port, "relay", "kieran");
+
+    await kieran.type("echo hello-$((6*7))\r", 1);
+    await kieran.waitForOutput("hello-42");
+
+    await kieran.type("exit\r", 1);
+    assert.equal(await exited(daemon.process), 0, daemon.log());
+});
+
+test("bad arguments and missing config exit with Usage (2)", async () => {
+    const bogus = track(spawn(DAEMON, ["--bogus"], { stdio: "ignore" }));
+    assert.equal(await exited(bogus), 2);
+
+    const env = { ...process.env };
+    delete env.WEBPUBSUB_URL;
+    const unconfigured = track(spawn(DAEMON, [], { env, stdio: "ignore" }));
+    assert.equal(await exited(unconfigured), 2);
+});
+
+test("an unreachable Web PubSub exits with Connect_Failed (5)", async () => {
+    const port = freePort(); // nothing listening
+    const daemon = track(spawn(DAEMON, [], {
+        env: { ...process.env, WEBPUBSUB_URL: daemonUrl(port, "nowhere"), SESSION_ID: "nowhere", HOST_USER_ID: "kieran" },
+        stdio: "ignore",
+    }));
+    assert.equal(await exited(daemon), 5);
+});
+
+test("losing the connection mid-session exits with Connection_Lost (7)", async () => {
+    const port = freePort();
+    const emulator = await startEmulator(port);
+    const daemon = await startDaemon(port, "lost", "kieran");
+    emulator.kill("SIGKILL");
+    assert.equal(await exited(daemon.process), 7, daemon.log());
+});
