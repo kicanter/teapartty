@@ -3,6 +3,7 @@
 #   make debug      # debug build (-debug; on Linux the daemon also gets -sanitize:address)
 #   make release    # same as `make`
 #   make test       # run tests
+#   make web        # build the client and its page into build/ (needs Node)
 #   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x; TARGET=wasm32 for the client's)
 #   make clean      # remove our build outputs
 #   make distclean  # also remove downloaded deps and the libghostty-vt build
@@ -45,6 +46,13 @@ test: $(LIBGHOSTTY)
 	odin test src/libteapartty -vet -warnings-as-errors $(COMMON) $(FLAGS)
 	odin test src/daemon -vet -warnings-as-errors $(COMMON) $(LIBGHOSTTY_FLAGS) $(FLAGS)
 
+web: client web/node_modules
+	cd web && npx tsc -p tsconfig.json
+
+web/node_modules: web/package-lock.json
+	cd web && npm ci --silent
+	touch $@
+
 libghostty:
 	scripts/build-libghostty.sh $(or $(TARGET),native)
 
@@ -55,10 +63,10 @@ $(LIBGHOSTTY_WASM):
 	scripts/build-libghostty.sh wasm32
 
 clean:
-	rm -f build/teaparttyd build/teapartty.wasm build/*.o
+	rm -rf build/teaparttyd build/teapartty.wasm build/*.o build/web
 
 # Also removes the libghostty-vt download and build.
 distclean:
 	rm -rf build
 
-.PHONY: all dev debug release daemon client test libghostty clean distclean
+.PHONY: all dev debug release daemon client web test libghostty clean distclean

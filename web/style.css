@@ -1,0 +1,76 @@
+:root {
+    --background: #1d1f21;
+    --foreground: #c5c8c6;
+    --line-height: 1.2;
+}
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font: 14px/var(--line-height) system-ui, sans-serif;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+}
+
+header {
+    display: flex;
+    gap: 1em;
+    align-items: center;
+    padding: 0.4em 0.8em;
+    border-bottom: 1px solid #373b41;
+}
+
+#host-controls[hidden] {
+    display: none;
+}
+
+#notice {
+    padding: 0.3em 0.8em;
+    background: #5f3a3a;
+}
+
+#screen {
+    flex: 1;
+    position: relative;
+    overflow: auto;
+    outline: none;
+}
+
+/* The formatter's HTML sets monospace and pre; these keep every row the same height so the cursor lines up. */
+#terminal, #probe {
+    font: 14px/var(--line-height) ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+}
+
+#terminal > div {
+    font: inherit !important;
+}
+
+#probe {
+    position: absolute;
+    visibility: hidden;
+    white-space: pre;
+}
+
+#cursor {
+    position: absolute;
+    width: 1ch;
+    height: calc(var(--line-height) * 1em);
+    font: 14px/var(--line-height) ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+    background: var(--foreground);
+    opacity: 0.6;
+    pointer-events: none;
+}
+
+#screen:not(:focus) #cursor {
+    background: none;
+    outline: 1px solid var(--foreground);
+}
+
+.disconnected #screen {
+    opacity: 0.5;
+}

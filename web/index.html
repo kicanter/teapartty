@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>teapartty</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="shell.js"></script>
+</head>
+<body>
+    <header>
+        <span id="status">Connecting...</span>
+        <span id="host-controls" hidden>
+            <input id="give-user" placeholder="user id" aria-label="Give control to user">
+            <button id="give">Give control</button>
+            <button id="reclaim">Reclaim</button>
+        </span>
+    </header>
+    <div id="notice" role="status" hidden></div>
+    <main id="screen" tabindex="0">
+        <div id="terminal"></div>
+        <div id="cursor" hidden></div>
+        <span id="probe" aria-hidden="true">MMMMMMMMMM</span>
+    </main>
+</body>
+</html>
