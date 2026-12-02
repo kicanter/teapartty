@@ -19,13 +19,13 @@ import lib "src:libteapartty"
 //                  ?user=...&role=...)
 //   SESSION_ID     the session (its groups are `s:<id>:in` and `s:<id>:out`)
 //   HOST_USER_ID   the user who owns the session
-run_session :: proc() -> int {
+run_session :: proc() -> Result {
     url := os.get_env("WEBPUBSUB_URL", context.allocator)
     session_id := os.get_env("SESSION_ID", context.allocator)
     host_user_id := os.get_env("HOST_USER_ID", context.allocator)
     if url == "" || session_id == "" || host_user_id == "" {
         log.error("WEBPUBSUB_URL, SESSION_ID, and HOST_USER_ID must all be set")
-        return 2
+        return .Usage
     }
     in_group := fmt.aprintf("s:%s:in", session_id)
     out_group := fmt.aprintf("s:%s:out", session_id)
@@ -35,11 +35,11 @@ run_session :: proc() -> int {
 
     // Connect to Web PubSub endpoint
     ws, werr := webpubsub_connect(url)
-    if werr != .None {return 1}
+    if werr != .None {return .Connect_Failed}
     defer webpubsub_close(&ws)
     if err := webpubsub_join(&ws, in_group); err != .None {
         log.errorf("couldn't join %s: %v", in_group, err)
-        return 1
+        return .Join_Failed
     }
     log.infof("joined %s", in_group)
 
@@ -49,19 +49,20 @@ run_session :: proc() -> int {
     pty, perr := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
     if perr != .None {
         log.errorf("couldn't start the shell on a PTY: %v", perr)
-        return 1
+        return .Pty_Failed
     }
     log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
 
     term, res := new_terminal(cols, rows, pty)
     if res != .Success {
         log.errorf("couldn't create the terminal: %v", res)
-        return 1
+        return .Terminal_Failed
     }
     defer ghostty.terminal_free(term)
 
     buf: [READ_BUFFER_SIZE]u8
     seq: u64
+    result := Result.Success
     loop: for {
         // Poll on the pty master fd and the web pubsub fd to listen for events
         fds := [2]linux.Poll_Fd{{fd = pty.master, events = {.IN}}, {fd = ws.fd, events = {.IN}}}
@@ -78,7 +79,10 @@ run_session :: proc() -> int {
             ghostty.terminal_vt_write(term, raw_data(out), c.size_t(bytes_read))
             seq += 1
             encoded := base64.encode(out, allocator = context.temp_allocator)
-            if webpubsub_publish(&ws, out_group, lib.Output{seq = seq, base64 = encoded}) != .None {break loop}
+            if webpubsub_publish(&ws, out_group, lib.Output{seq = seq, base64 = encoded}) != .None {
+                result = .Connection_Lost
+                break loop
+            }
         }
 
         // Messages from users (and Azure Functions).
@@ -87,6 +91,7 @@ run_session :: proc() -> int {
                 raw, frame, rerr := webpubsub_receive(&ws, context.temp_allocator)
                 if rerr != .None {
                     log.errorf("Web PubSub connection ended: %v", rerr)
+                    result = .Connection_Lost
                     break loop
                 }
                 if raw == nil {break}
@@ -101,7 +106,7 @@ run_session :: proc() -> int {
     linux.close(pty.master)
     status := pty_wait(pty)
     log.infof("shell exited with status %d", status)
-    return 0
+    return result
 }
 
 // Switch over the message request type and perform the necessary operation.
@@ -116,7 +121,8 @@ handle_message :: proc(raw: []u8, frame: Frame, pty: Pty) {
         bytes, err := base64.decode(input.base64, allocator = context.temp_allocator)
         if err != nil {return}
         write_all(pty.master, bytes)
-    case: // TODO: other message requests
+    case:
+        // TODO: other message requests
         log.debugf("ignoring %v from %s", header.type, frame.from_user_id if frame.from == "group" else frame.from)
     }
 }

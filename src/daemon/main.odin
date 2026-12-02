@@ -20,28 +20,40 @@ CONTINUATION_MAX_BYTES :: 1024
 // Amount of data to read in a single read call.
 READ_BUFFER_SIZE :: 4 * 1024 // 4 KiB
 
+// teapartty result codes.
+Result :: enum u8 {
+    Success         = 0,
+    Failure         = 1, // unexpected failure that no specific case covers
+    Usage           = 2, // bad arguments or missing config
+    Pty_Failed      = 3, // couldn't start the shell on a PTY
+    Terminal_Failed = 4, // couldn't create the libghostty terminal
+    Connect_Failed  = 5, // couldn't connect to Web PubSub
+    Join_Failed     = 6, // connected, but couldn't join the session's group
+    Connection_Lost = 7, // the Web PubSub connection ended while the session was running
+}
+
 main :: proc() {
     context.logger = log.create_console_logger(lib.log_level())
 
-    code: int
+    result: Result
     args := os.args[1:]
     if len(args) == 0 {
-        code = run_session()
+        result = run_session()
     } else if len(args) == 1 && args[0] == "--local" {
-        code = run_local()
+        result = run_local()
     } else {
         fmt.eprintln("usage: teaparttyd [--local]")
         fmt.eprintln("  (no args)  run the session: config from WEBPUBSUB_URL, SESSION_ID, HOST_USER_ID")
         fmt.eprintln("  --local    attach this terminal to the session's PTY instead of Web PubSub")
-        code = 2
+        result = .Usage
     }
 
     log.destroy_console_logger(context.logger)
-    os.exit(code)
+    os.exit(int(result))
 }
 
 // Runs a shell on a PTY with this terminal attached to it.
-run_local :: proc() -> int {
+run_local :: proc() -> Result {
     stdin := linux.Fd(0)
     stdout := linux.Fd(1)
 
@@ -56,14 +68,14 @@ run_local :: proc() -> int {
     pty, err := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
     if err != .None {
         log.errorf("couldn't start the shell on a PTY: %v", err)
-        return 1
+        return .Pty_Failed
     }
     log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
 
     term, res := new_terminal(cols, rows, pty)
     if res != .Success {
         log.errorf("couldn't create the terminal: %v", res)
-        return 1
+        return .Terminal_Failed
     }
     defer ghostty.terminal_free(term)
 
@@ -103,7 +115,7 @@ run_local :: proc() -> int {
     status := pty_wait(pty)
     log.infof("shell exited with status %d after %d bytes of output", status, total_bytes)
     report_screen(term)
-    return 0
+    return .Success
 }
 
 // The daemon's copy of the terminal. All PTY output goes through it, and late joiners get a snapshot of it.
