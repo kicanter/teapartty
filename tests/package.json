@@ -7,7 +7,7 @@
     "node": ">=23.6"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 session.test.ts control.test.ts snapshot.test.ts local.test.ts",
+    "test": "node --test --test-concurrency=1 session.test.ts control.test.ts snapshot.test.ts batching.test.ts local.test.ts",
     "check": "tsc"
   },
   "dependencies": {

@@ -10,10 +10,16 @@ import "core:log"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
+import "core:time"
 import "vendor:curl"
 
 import "bindings:ghostty"
 import lib "src:libteapartty"
+
+// PTY output is batched into one Output per `OUTPUT_BATCH_TIME` after its first byte, or per `OUTPUT_BATCH_MAX` bytes,
+// whichever comes first so we have fewer and larger messages without adding noticeable latency.
+OUTPUT_BATCH_TIME :: 16 * time.Millisecond
+OUTPUT_BATCH_MAX :: 32 * 1024
 
 // What the daemon knows about the session while it runs.
 Session :: struct {
@@ -26,6 +32,8 @@ Session :: struct {
     controller: string, // the only user whose input reaches the shell
     epoch:      u64, // aka generation, increases on every control change, input must carry the current one
     output_seq: u64, // seq of the last `Output` published
+    pending:    [dynamic]u8, // PTY output not yet published
+    pending_at: time.Tick, // when the first pending byte arrived
     cols:       u16,
     rows:       u16,
 }
@@ -101,9 +109,15 @@ run_session :: proc() -> Result {
     buf: [READ_BUFFER_SIZE]u8
     result := Result.Success
     loop: for {
-        // Poll on the pty master fd and the web pubsub fd to listen for events
+        // Poll on the pty master fd and the web pubsub fd to listen for events. With output pending, wake up in time to
+        // publish it.
+        timeout: i32 = -1
+        if len(session.pending) > 0 {
+            remaining := OUTPUT_BATCH_TIME - time.tick_since(session.pending_at)
+            timeout = max(0, i32(time.duration_milliseconds(remaining)))
+        }
         fds := [2]linux.Poll_Fd{{fd = pty.master, events = {.IN}}, {fd = ws.fd, events = {.IN}}}
-        if _, err := linux.poll(fds[:], -1); err != nil {
+        if _, err := linux.poll(fds[:], timeout); err != nil {
             if err == .EINTR {continue}
             break
         }
@@ -114,9 +128,12 @@ run_session :: proc() -> Result {
             if rerr != nil || bytes_read <= 0 {break loop}     // EIO: the shell exited
             out := buf[:bytes_read]
             ghostty.terminal_vt_write(term, raw_data(out), c.size_t(bytes_read))
-            session.output_seq += 1
-            encoded := base64.encode(out, allocator = context.temp_allocator)
-            if publish(&session, lib.Output{seq = session.output_seq, base64 = encoded}) != .None {
+            if len(session.pending) == 0 {session.pending_at = time.tick_now()}
+            append(&session.pending, ..out)
+        }
+        if len(session.pending) >= OUTPUT_BATCH_MAX ||
+           (len(session.pending) > 0 && time.tick_since(session.pending_at) >= OUTPUT_BATCH_TIME) {
+            if flush_output(&session) != .None {
                 result = .Connection_Lost
                 break loop
             }
@@ -142,6 +159,10 @@ run_session :: proc() -> Result {
         free_all(context.temp_allocator)
     }
 
+    // Whatever the shell printed last (e.g. "logout") still goes out.
+    if result == .Success {flush_output(&session)}
+    delete(session.pending)
+
     // Hang up the shell if it's still running, then wait for it.
     linux.close(pty.master)
     status := pty_wait(pty)
@@ -151,6 +172,20 @@ run_session :: proc() -> Result {
 
 publish :: proc(session: ^Session, message: $T) -> Web_PubSub_Error {
     return webpubsub_publish(&session.ws, session.out_group, message)
+}
+
+// Publishes pending PTY output as Outputs of at most `OUTPUT_BATCH_MAX` bytes each.
+flush_output :: proc(session: ^Session) -> Web_PubSub_Error {
+    remaining := session.pending[:]
+    for len(remaining) > 0 {
+        chunk := remaining[:min(len(remaining), OUTPUT_BATCH_MAX)]
+        remaining = remaining[len(chunk):]
+        session.output_seq += 1
+        encoded := base64.encode(chunk, allocator = context.temp_allocator)
+        publish(session, lib.Output{seq = session.output_seq, base64 = encoded}) or_return
+    }
+    clear(&session.pending)
+    return .None
 }
 
 // Publishes the whole terminal state for `target` (a user id, or "*" for everyone). Its seq is the last `Output` it
@@ -225,6 +260,9 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         }
     case .Snapshot_Request:
         if from_server {return .None}
+        // The snapshot includes everything fed to the terminal, so publish pending output first or it would reach the
+        // client twice.
+        flush_output(session) or_return
         send_snapshot(session, sender) or_return
         // Someone asking for a snapshot has usually just joined and missed the last control change.
         return publish(
