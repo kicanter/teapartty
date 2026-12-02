@@ -36,6 +36,14 @@ Session :: struct {
     pending_at: time.Tick, // when the first pending byte arrived
     cols:       u16,
     rows:       u16,
+    rejects:    Reject_Run,
+}
+
+// Consecutive rejected inputs from one user for one reason, logged as one line instead of one per keystroke.
+Reject_Run :: struct {
+    user_id: string, // own copy
+    reason:  lib.Reject_Reason,
+    count:   int,
 }
 
 // Config comes from the environment (set by Azure Functions when it creates the container group):
@@ -162,6 +170,7 @@ run_session :: proc() -> Result {
     // Whatever the shell printed last (e.g. "logout") still goes out.
     if result == .Success {flush_output(&session)}
     delete(session.pending)
+    end_reject_run(&session)
 
     // Hang up the shell if it's still running, then wait for it.
     linux.close(pty.master)
@@ -189,8 +198,8 @@ resize_terminal :: proc(session: ^Session, cols, rows: u16) -> Web_PubSub_Error 
         return .None
     }
     pty_resize(session.pty, cols, rows)
+    log.infof("resized from %dx%d to %dx%d", session.cols, session.rows, cols, rows)
     session.cols, session.rows = cols, rows
-    log.infof("resized to %dx%d", cols, rows)
     return send_snapshot(session, "*")
 }
 
@@ -219,6 +228,14 @@ send_snapshot :: proc(session: ^Session, target: string) -> Web_PubSub_Error {
     }
     defer ghostty.free(nil, snapshot, length)
     encoded := base64.encode(snapshot[:length], allocator = context.temp_allocator)
+    log.infof(
+        "snapshot for %s (seq %d, %dx%d, %d bytes)",
+        target,
+        session.output_seq,
+        session.cols,
+        session.rows,
+        length,
+    )
     return publish(
         session,
         lib.Snapshot {
@@ -233,11 +250,33 @@ send_snapshot :: proc(session: ^Session, target: string) -> Web_PubSub_Error {
 
 // Hands control to `user_id` under a new epoch and tells everyone. Input sent under the old epoch is now stale.
 change_controller :: proc(session: ^Session, user_id: string, reason: lib.Control_Reason) -> Web_PubSub_Error {
+    end_reject_run(session)
     delete(session.controller)
     session.controller = strings.clone(user_id)
     session.epoch += 1
     log.infof("control -> %s (epoch %d, %v)", session.controller, session.epoch, reason)
     return publish(session, lib.Control_State{controller = session.controller, epoch = session.epoch, reason = reason})
+}
+
+// Tells the sender their input was dropped. The first reject of a run is logged while the rest are counted and logged
+// together when the run ends.
+reject_input :: proc(session: ^Session, user_id: string, seq: u64, reason: lib.Reject_Reason) -> Web_PubSub_Error {
+    run := &session.rejects
+    if run.count == 0 || run.user_id != user_id || run.reason != reason {
+        end_reject_run(session)
+        run.user_id = strings.clone(user_id)
+        run.reason = reason
+        log.infof("input from %s rejected: %v", user_id, reason)
+    }
+    run.count += 1
+    return publish(session, lib.Reject{user_id = user_id, seq = seq, reason = reason})
+}
+
+end_reject_run :: proc(session: ^Session) {
+    run := &session.rejects
+    if run.count > 1 {log.infof("input from %s rejected %d times in a row: %v", run.user_id, run.count, run.reason)}
+    delete(run.user_id)
+    run^ = {}
 }
 
 // Handles one message from the `in` group (or from the server). Only a failed publish is an error.
@@ -255,17 +294,18 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         if from_server {return .None}
         input, input_ok := decode_data(lib.Input, raw, context.temp_allocator)
         if !input_ok {return .None}
-        if sender != session.controller {
-            return publish(session, lib.Reject{user_id = sender, seq = input.seq, reason = .Not_Controller})
-        }
-        if input.epoch != session.epoch {
-            return publish(session, lib.Reject{user_id = sender, seq = input.seq, reason = .Stale_Epoch})
-        }
+        if sender != session.controller {return reject_input(session, sender, input.seq, .Not_Controller)}
+        if input.epoch != session.epoch {return reject_input(session, sender, input.seq, .Stale_Epoch)}
+        end_reject_run(session)
         bytes, err := base64.decode(input.base64, allocator = context.temp_allocator)
         if err != nil {return .None}
         write_all(session.pty.master, bytes)
     case .Control_Request:
-        if from_server || sender != session.host {return .None}
+        if from_server {return .None}
+        if sender != session.host {
+            log.warnf("ignoring a control request from %s, who isn't the host", sender)
+            return .None
+        }
         request, request_ok := decode_data(lib.Control_Request, raw, context.temp_allocator)
         if !request_ok {return .None}
         #partial switch request.op {
@@ -280,7 +320,11 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         }
     case .Resize:
         // The PTY follows the host's terminal size and everyone else sees it scaled.
-        if from_server || sender != session.host {return .None}
+        if from_server {return .None}
+        if sender != session.host {
+            log.debugf("ignoring a resize from %s, who isn't the host", sender)
+            return .None
+        }
         resize, resize_ok := decode_data(lib.Resize, raw, context.temp_allocator)
         if !resize_ok {return .None}
         return resize_terminal(session, resize.cols, resize.rows)
@@ -297,7 +341,10 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         )
     case .User_Left:
         // Only Azure Functions can say a user left. A user claiming it is ignored.
-        if !from_server {return .None}
+        if !from_server {
+            log.warnf("ignoring a user_left from %s; only Azure Functions sends those", sender)
+            return .None
+        }
         left, left_ok := decode_data(lib.User_Left, raw, context.temp_allocator)
         if !left_ok {return .None}
         log.infof("%s left", left.user_id)

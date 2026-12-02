@@ -153,7 +153,7 @@ test("the PTY takes the host's window size, not a guest's", async () => {
         const cellWidth = probe.width / 10;
         return `${Math.floor(screen.clientHeight / probe.height)} ${Math.floor(screen.clientWidth / cellWidth)}`;
     });
-    await until(() => daemon.log().includes("resized to"), 5000, () => `no resize:\n${daemon.log()}`);
+    await until(() => daemon.log().includes("resized from"), 5000, () => `no resize:\n${daemon.log()}`);
 
     await open("harry", 1400, 900); // a guest with a bigger window doesn't change it
     await typeLine(kieran, "stty size");
