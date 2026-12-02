@@ -14,6 +14,11 @@ import lib "src:libteapartty"
 DEFAULT_COLS :: 120
 DEFAULT_ROWS :: 32
 
+// Scrollback the daemon's terminal keeps. Also bounds snapshot size. Since snapshots travel as a single message over
+// Web PubSub, it's most convenient to keep it under that limit which is 1 MiB and we have to account for base64 adding
+// a third onto that.
+SCROLLBACK_MAX_BYTES :: 256 * 1024 // 256 KiB
+
 // Longest unfinished escape sequence libghostty-vt keeps for snapshots.
 CONTINUATION_MAX_BYTES :: 1024
 
@@ -124,6 +129,8 @@ new_terminal :: proc(cols, rows: u16, pty: Pty) -> (term: ghostty.Terminal, res:
     // Snapshots need continuation tracking, and it has to be on before any input.
     limit := c.size_t(CONTINUATION_MAX_BYTES)
     ghostty.terminal_set(term, .Continuation_Max_Bytes, &limit)
+    scrollback := c.size_t(SCROLLBACK_MAX_BYTES)
+    ghostty.terminal_set(term, .Scrollback_Max_Bytes, &scrollback)
     // Replies the terminal owes the program (cursor position, device attributes, etc.) go back into the PTY.
     ghostty.terminal_set(term, .Userdata, rawptr(uintptr(pty.master)))
     ghostty.terminal_set(term, .Write_Pty, rawptr(write_pty))

@@ -26,6 +26,8 @@ Session :: struct {
     controller: string, // the only user whose input reaches the shell
     epoch:      u64, // aka generation, increases on every control change, input must carry the current one
     output_seq: u64, // seq of the last `Output` published
+    cols:       u16,
+    rows:       u16,
 }
 
 // Config comes from the environment (set by Azure Functions when it creates the container group):
@@ -85,6 +87,8 @@ run_session :: proc() -> Result {
         host       = host_user_id,
         controller = strings.clone(host_user_id), // need to clone, change_controller frees it
         epoch      = 1,
+        cols       = cols,
+        rows       = rows,
     }
     if publish(
            &session,
@@ -149,6 +153,29 @@ publish :: proc(session: ^Session, message: $T) -> Web_PubSub_Error {
     return webpubsub_publish(&session.ws, session.out_group, message)
 }
 
+// Publishes the whole terminal state for `target` (a user id, or "*" for everyone). Its seq is the last `Output` it
+// includes, so a client applies only later Outputs on top of it.
+send_snapshot :: proc(session: ^Session, target: string) -> Web_PubSub_Error {
+    snapshot: [^]u8
+    length: c.size_t
+    if res := ghostty.snapshot_encode_alloc(session.term, nil, &snapshot, &length); res != .Success {
+        log.errorf("encoding a snapshot failed: %v", res)
+        return .None
+    }
+    defer ghostty.free(nil, snapshot, length)
+    encoded := base64.encode(snapshot[:length], allocator = context.temp_allocator)
+    return publish(
+        session,
+        lib.Snapshot {
+            seq = session.output_seq,
+            target = target,
+            cols = session.cols,
+            rows = session.rows,
+            base64 = encoded,
+        },
+    )
+}
+
 // Hands control to `user_id` under a new epoch and tells everyone. Input sent under the old epoch is now stale.
 change_controller :: proc(session: ^Session, user_id: string, reason: lib.Control_Reason) -> Web_PubSub_Error {
     delete(session.controller)
@@ -196,6 +223,14 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
                 return change_controller(session, session.host, .Reclaimed)
             }
         }
+    case .Snapshot_Request:
+        if from_server {return .None}
+        send_snapshot(session, sender) or_return
+        // Someone asking for a snapshot has usually just joined and missed the last control change.
+        return publish(
+            session,
+            lib.Control_State{controller = session.controller, epoch = session.epoch, reason = .Initial},
+        )
     case .User_Left:
         // Only Azure Functions can say a user left. A user claiming it is ignored.
         if !from_server {return .None}
