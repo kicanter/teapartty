@@ -145,11 +145,13 @@ webpubsub_send_text :: proc(ws: ^Web_PubSub, text: []u8) -> Web_PubSub_Error {
     for len(remaining) > 0 {
         sent: c.size_t
         code := curl.ws_send(ws.handle, raw_data(remaining), c.size_t(len(remaining)), &sent, 0, curl.WS_TEXT)
-        remaining = remaining[sent:]
         #partial switch code {
         case .E_OK:
+            // libcurl may take only part of the payload, the rest goes in the next call.
+            remaining = remaining[sent:]
         case .E_AGAIN:
-            // The socket buffer is full; wait until it can take more.
+            // The socket buffer is full. libcurl requires retrying with the same data and length, so don't advance past
+            // `sent`, instead wait until the socket can take more.
             fds := [1]linux.Poll_Fd{{fd = ws.fd, events = {.OUT}}}
             linux.poll(fds[:], -1)
         case:
