@@ -98,6 +98,7 @@ packages=()          # system packages to install
 optional_packages=() # installed if available (Chromium isn't packaged everywhere)
 toolchains=()        # odin, zig, node: downloaded
 problems=()          # missing things no install here can fix
+swap_libcurl=false   # replace libcurl-minimal (no WebSockets) with libcurl, on dnf
 
 add_package() {
     local package
@@ -109,7 +110,7 @@ add_package() {
 report() { printf '  %-8s %-10s %s\n' "$1" "$2" "$3"; }
 
 check_all() {
-    packages=() optional_packages=() toolchains=() problems=()
+    packages=() optional_packages=() toolchains=() problems=() swap_libcurl=false
 
     if command -v odin > /dev/null && [[ $(odin version | awk '{print $3}') == "$ODIN_VERSION"* ]]; then
         report ok odin "$(odin version | awk '{print $3}')"
@@ -137,12 +138,12 @@ check_all() {
         report ok node "$(node --version)"
     else
         report missing node "need >= $NODE_MIN_MAJOR.$NODE_MIN_MINOR$(command -v node > /dev/null && echo ", found $(node --version)")"
-        # Arch's Node is current. Debian's and Amazon Linux's are too old, so it's downloaded there.
+        # Arch's Node is current. Debian's is too old, so it's downloaded there.
         if [[ $package_manager == pacman ]]; then add_package nodejs npm; else toolchains+=(node); fi
     fi
 
     local tool package
-    for tool in clang wasm-ld make curl tar xz sha256sum; do
+    for tool in clang wasm-ld make curl tar gzip xz sha256sum; do
         case $tool in
         wasm-ld) package=lld ;;
         xz) package=$(package_for xz-utils xz xz) ;;
@@ -165,10 +166,19 @@ check_all() {
         add_package ca-certificates
     fi
 
-    # teaparttyd links the system libcurl and uses its WebSocket API, which older builds leave out.
+    # ensure curl version supports WebSockets
     if command -v curl-config > /dev/null; then
-        if curl-config --protocols | grep -qx WS; then
+        local runtime_has_ws=true
+        if command -v curl > /dev/null; then
+            curl --version | grep -i '^Protocols:' | grep -qw ws || runtime_has_ws=false
+        else
+            curl-config --protocols | grep -qx WS || runtime_has_ws=false
+        fi
+        if $runtime_has_ws; then
             report ok libcurl "$(curl-config --version), with WebSockets"
+        elif [[ $package_manager == dnf ]] && rpm -q libcurl-minimal > /dev/null 2>&1; then
+            report missing libcurl "libcurl-minimal is the library that loads, and it has no WebSockets"
+            swap_libcurl=true
         else
             report missing libcurl "$(curl-config --version) was built without WebSockets"
             problems+=("this distro's libcurl has no WebSocket support (needs >= 8.11 built with it), use devcontainer/run.sh")
@@ -177,6 +187,8 @@ check_all() {
         package=$(package_for libcurl4-openssl-dev curl libcurl-devel)
         report missing libcurl "development files (curl-config), package $package"
         add_package "$package"
+        # The development files alone don't replace the library that loads.
+        if [[ $package_manager == dnf ]] && rpm -q libcurl-minimal > /dev/null 2>&1; then swap_libcurl=true; fi
     fi
 
     local chromium=${CHROMIUM:-/usr/bin/chromium}
@@ -202,7 +214,7 @@ fi
 
 # --- installing ---
 
-if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
+if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)) || $swap_libcurl; then
     if [[ $package_manager == unknown ]] && ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
         echo
         echo "error: no apt, pacman, or dnf here. Install these yourself: ${packages[*]-} ${optional_packages[*]-}" >&2
@@ -210,8 +222,8 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
     fi
     if $check_only; then
         echo
-        if ((${#packages[@]} + ${#toolchains[@]} > 0)); then
-            echo "Missing: ${packages[*]-} ${toolchains[*]-}" >&2
+        if ((${#packages[@]} + ${#toolchains[@]} > 0)) || $swap_libcurl; then
+            echo "Missing: ${packages[*]-} ${toolchains[*]-}$($swap_libcurl && echo " libcurl (with WebSockets)")" >&2
             exit 1
         fi
         echo "Everything needed is installed (Chromium, for the browser tests, isn't)."
@@ -220,6 +232,9 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
 
     echo
     echo "To install:"
+    if $swap_libcurl; then
+        echo "  with dnf: replace libcurl-minimal with libcurl (dnf swap), since the minimal build has no WebSockets"
+    fi
     if ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
         echo "  with $package_manager: ${packages[*]-} ${optional_packages[*]-}"
         if [[ $package_manager == pacman ]]; then
@@ -259,6 +274,7 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
         esac
     }
 
+    if $swap_libcurl; then as_root dnf swap -y libcurl-minimal libcurl; fi
     if ((${#packages[@]} + ${#optional_packages[@]} > 0)); then
         if [[ $package_manager == apt ]]; then as_root apt-get update -q; fi
         if ((${#packages[@]} > 0)); then install_packages "${packages[@]}"; fi
@@ -297,8 +313,8 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)); then
     echo "Checking again:"
     hash -r
     check_all
-    if ((${#packages[@]} + ${#toolchains[@]} + ${#problems[@]} > 0)); then
-        echo "error: still missing ${packages[*]-} ${toolchains[*]-}" >&2
+    if ((${#packages[@]} + ${#toolchains[@]} + ${#problems[@]} > 0)) || $swap_libcurl; then
+        echo "error: still missing ${packages[*]-} ${toolchains[*]-}$($swap_libcurl && echo " libcurl (with WebSockets)")" >&2
         exit 1
     fi
 fi

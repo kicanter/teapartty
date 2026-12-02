@@ -22,7 +22,9 @@ mkdir -p "$deps" && cd "$deps"
 for f in libghostty-vt-$VERSION.tar.gz libghostty-vt-$VERSION-deps.tar.gz; do
     [[ -f $f ]] || curl -sSfLO "https://release.files.ghostty.org/libghostty-vt/$VERSION/$f"
 done
-shasum -a 256 -c - << EOF # checksum
+# sha256sum on Linux (shasum is often left out on minimal images), shasum on macOS.
+if command -v sha256sum > /dev/null; then checksum=(sha256sum -c -); else checksum=(shasum -a 256 -c -); fi
+"${checksum[@]}" << EOF
 1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e  libghostty-vt-$VERSION.tar.gz
 c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d  libghostty-vt-$VERSION-deps.tar.gz
 EOF
