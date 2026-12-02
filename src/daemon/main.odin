@@ -25,11 +25,14 @@ main :: proc() {
 
     code: int
     args := os.args[1:]
-    if len(args) == 1 && args[0] == "--local" {
+    if len(args) == 0 {
+        code = run_session()
+    } else if len(args) == 1 && args[0] == "--local" {
         code = run_local()
     } else {
-        fmt.eprintln("usage: teaparttyd --local")
-        fmt.eprintln("  --local  attach this terminal to the session's PTY (no Web PubSub yet)")
+        fmt.eprintln("usage: teaparttyd [--local]")
+        fmt.eprintln("  (no args)  run the session: config from WEBPUBSUB_URL, SESSION_ID, HOST_USER_ID")
+        fmt.eprintln("  --local    attach this terminal to the session's PTY instead of Web PubSub")
         code = 2
     }
 
@@ -57,20 +60,12 @@ run_local :: proc() -> int {
     }
     log.infof("shell pid %d on a %dx%d PTY", pty.pid, cols, rows)
 
-    // The daemon's copy of the terminal. All pty output goes through it, and late joiners get a snapshot of it.
-    term: ghostty.Terminal
-    if res := ghostty.terminal_new(nil, &term, cols, rows); res != .Success {
+    term, res := new_terminal(cols, rows, pty)
+    if res != .Success {
         log.errorf("couldn't create the terminal: %v", res)
         return 1
     }
     defer ghostty.terminal_free(term)
-
-    // Snapshots need continuation tracking, and it has to be on before any input.
-    limit := c.size_t(CONTINUATION_MAX_BYTES)
-    ghostty.terminal_set(term, .Continuation_Max_Bytes, &limit)
-    // Replies the terminal owes the program (cursor position, device attributes, etc.) go back into the PTY.
-    ghostty.terminal_set(term, .Userdata, rawptr(uintptr(pty.master)))
-    ghostty.terminal_set(term, .Write_Pty, rawptr(write_pty))
 
     // Raw mode so keystrokes reach the shell unprocessed and unmangled (no echo, line buffering, or signals).
     if is_tty {tty_set(stdin, tty_make_raw(saved))}
@@ -109,6 +104,18 @@ run_local :: proc() -> int {
     log.infof("shell exited with status %d after %d bytes of output", status, total_bytes)
     report_screen(term)
     return 0
+}
+
+// The daemon's copy of the terminal. All PTY output goes through it, and late joiners get a snapshot of it.
+new_terminal :: proc(cols, rows: u16, pty: Pty) -> (term: ghostty.Terminal, res: ghostty.Result) {
+    ghostty.terminal_new(nil, &term, cols, rows) or_return
+    // Snapshots need continuation tracking, and it has to be on before any input.
+    limit := c.size_t(CONTINUATION_MAX_BYTES)
+    ghostty.terminal_set(term, .Continuation_Max_Bytes, &limit)
+    // Replies the terminal owes the program (cursor position, device attributes, etc.) go back into the PTY.
+    ghostty.terminal_set(term, .Userdata, rawptr(uintptr(pty.master)))
+    ghostty.terminal_set(term, .Write_Pty, rawptr(write_pty))
+    return term, .Success
 }
 
 // Our environment with TERM set to what libghostty emulates, nil-terminated for execve.

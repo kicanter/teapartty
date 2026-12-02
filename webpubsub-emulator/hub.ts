@@ -51,11 +51,11 @@ function describe(data: unknown): string {
     return type === undefined ? "" : ` ${MESSAGE_TYPE_NAMES[type] ?? `type ${type}`}`;
 }
 
-// Delivers a group message to every member except, with noEcho, the sender.
+// Delivers a group message to every connection in the group except, with noEcho, the sender.
 function publish(group: string, data: unknown, dataType: string, fromUserId: string, except?: Connection) {
-    for (const member of groups.get(group) ?? []) {
-        if (member === except) continue;
-        send(member, { type: "message", from: "group", group, dataType, data, fromUserId });
+    for (const target of groups.get(group) ?? []) {
+        if (target === except) continue;
+        send(target, { type: "message", from: "group", group, dataType, data, fromUserId });
     }
 }
 
@@ -108,9 +108,9 @@ function userLeft(connection: Connection) {
         const data = { version: PROTOCOL_VERSION, type: USER_LEFT, userId: connection.userId };
         console.log(`(functions) ${connection.userId} left -> s:${session[1]}:in user_left`);
         // Sent through the server API, so it arrives `from: "server"` with no fromUserId; that's how
-        // the daemon tells it apart from anything a member could send.
-        for (const member of groups.get(`s:${session[1]}:in`) ?? []) {
-            send(member, { type: "message", from: "server", dataType: "json", data });
+        // the daemon tells it apart from anything a user could send.
+        for (const target of groups.get(`s:${session[1]}:in`) ?? []) {
+            send(target, { type: "message", from: "server", dataType: "json", data });
         }
     }
 }

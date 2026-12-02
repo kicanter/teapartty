@@ -1,4 +1,4 @@
-// End-to-end checks of the emulator with a daemon and two members, using the same roles Azure Functions will grant.
+// End-to-end checks of the emulator with a daemon and two users, using the same roles Azure Functions will grant.
 // Starts its own emulator on a free loopback port.
 
 import { spawn } from "node:child_process";
@@ -38,9 +38,9 @@ async function connect(user: string, roles: string[]) {
 }
 
 const daemon = await connect(`sh:${SESSION}`, [`webpubsub.joinLeaveGroup.${IN}`, `webpubsub.sendToGroup.${OUT}`]);
-const memberRoles = [`webpubsub.joinLeaveGroup.${OUT}`, `webpubsub.sendToGroup.${IN}`];
-const alice = await connect("alice", memberRoles);
-const bob = await connect("bob", memberRoles);
+const userRoles = [`webpubsub.joinLeaveGroup.${OUT}`, `webpubsub.sendToGroup.${IN}`];
+const alice = await connect("alice", userRoles);
+const bob = await connect("bob", userRoles);
 
 test("everyone joins their group", async () => {
     assert.equal((await daemon.request({ type: "joinGroup", group: IN })).success, true);
@@ -48,21 +48,21 @@ test("everyone joins their group", async () => {
     assert.equal((await bob.request({ type: "joinGroup", group: OUT })).success, true);
 });
 
-test("member input reaches the daemon, stamped with the sender", async () => {
+test("user input reaches the daemon, stamped with the sender", async () => {
     const input = { version: 1, type: 1, epoch: 1, seq: 1, base64: "bHMK" };
     assert.equal((await alice.request({ type: "sendToGroup", group: IN, dataType: "json", data: input })).success, true);
     const message = await daemon.next();
     assert.deepEqual(message, { type: "message", from: "group", group: IN, dataType: "json", data: input, fromUserId: "alice" });
 });
 
-test("daemon output reaches every member", async () => {
+test("daemon output reaches every user", async () => {
     const output = { version: 1, type: 7, seq: 1, base64: "aGkK" };
     assert.equal((await daemon.request({ type: "sendToGroup", group: OUT, dataType: "json", data: output })).success, true);
     assert.deepEqual((await alice.next()).data, output);
     assert.deepEqual((await bob.next()).data, output);
 });
 
-test("members can't forge output or read input", async () => {
+test("users can't forge output or read input", async () => {
     const forged = await alice.request({ type: "sendToGroup", group: OUT, dataType: "json", data: {} });
     assert.equal(forged.success, false);
     assert.equal(forged.error.name, "Forbidden");
@@ -70,7 +70,7 @@ test("members can't forge output or read input", async () => {
     assert.equal(snoop.success, false);
 });
 
-test("a member disconnecting tells the daemon, as a server message", async () => {
+test("a user disconnecting tells the daemon, as a server message", async () => {
     bob.socket.close();
     const message = await daemon.next();
     assert.equal(message.from, "server");

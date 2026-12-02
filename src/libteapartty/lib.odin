@@ -77,7 +77,7 @@ Control_Request :: struct {
     user_id: string `json:"userId,omitempty"`,
 }
 
-// Any member: request the current screen (on join, or after missing output).
+// Any user: request the current screen (on join, or after missing output).
 Snapshot_Request :: struct {
     using _: Header,
 }
@@ -197,10 +197,15 @@ message_type :: proc($T: typeid) -> Message_Type {
     }
 }
 
-// Serializes a message.
-encode :: proc(message: $T, allocator := context.allocator) -> ([]u8, json.Marshal_Error) {
+// The message with `version` and `type` filled in from its struct, so they can't disagree with it.
+with_header :: proc(message: $T) -> T {
     message := message
     message.version = PROTOCOL_VERSION
     message.type = message_type(T)
-    return json.marshal(message, allocator = allocator)
+    return message
+}
+
+// Serializes a message.
+encode :: proc(message: $T, allocator := context.allocator) -> ([]u8, json.Marshal_Error) {
+    return json.marshal(with_header(message), allocator = allocator)
 }
