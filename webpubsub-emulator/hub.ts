@@ -185,7 +185,7 @@ function userLeft(connection: Connection) {
         if (!session) continue;
         const data = { version: PROTOCOL_VERSION, type: USER_LEFT, userId: connection.userId };
         logMessage("(functions)", `s:${session[1]}:in`, data);
-        // Sent through the server API, so it arrives `from: "server"` with no fromUserId; that's how
+        // Sent through the server API, so it arrives `from: "server"` with no fromUserId. That's how
         // the daemon tells it apart from anything a user could send.
         for (const target of groups.get(`s:${session[1]}:in`) ?? []) {
             send(target, { type: "message", from: "server", dataType: "json", data });

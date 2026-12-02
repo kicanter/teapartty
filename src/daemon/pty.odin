@@ -33,8 +33,8 @@ Pty_Error :: enum {
     Fork,
 }
 
-// Starts `argv` (nil-terminated; argv[0] must be a path, execve doesn't search PATH) on a new PTY of the given size.
-// The child gets its own session with the PTY as its controlling terminal and stdio.
+// Starts `argv` (nil-terminated, and argv[0] must be a path since execve doesn't search PATH) on a new PTY of the
+// given size. The child gets its own session with the PTY as its controlling terminal and stdio.
 pty_spawn :: proc(argv: []cstring, envp: []cstring, cols, rows: u16) -> (pty: Pty, err: Pty_Error) {
     // Creates pty master and slave
     master, oerr := linux.open("/dev/ptmx", {.RDWR, .NOCTTY, .CLOEXEC})

@@ -7,17 +7,17 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:testing"
 
-// encode fills in version and type; messages encode with enums as their pinned numbers and the expected field names, and decode back.
+// encode fills in version and type. Messages encode with enums as their pinned numbers and the expected field names, and decode back.
 @(test)
 test_protocol_round_trip :: proc(t: ^testing.T) {
     out := Control_State {
-        controller = "bob",
+        controller = "harry",
         epoch      = 7,
         reason     = .Given,
     }
     data, merr := encode(out, context.temp_allocator)
     testing.expect_value(t, merr, nil)
-    testing.expect_value(t, string(data), `{"version":1,"type":9,"controller":"bob","epoch":7,"reason":2}`)
+    testing.expect_value(t, string(data), `{"version":1,"type":9,"controller":"harry","epoch":7,"reason":2}`)
 
     header, herr := decode_header(data, context.temp_allocator)
     testing.expect_value(t, herr, nil)

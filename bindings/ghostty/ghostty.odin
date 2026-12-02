@@ -41,7 +41,7 @@ Terminal_Option :: enum c.int {
     Userdata               = 1, // value: rawptr (passed as the pointer itself)
     Write_Pty              = 2, // value: Write_Pty_Fn (passed as the pointer itself)
     Scrollback_Max_Bytes   = 28, // value: ^c.size_t
-    Continuation_Max_Bytes = 32, // value: ^c.size_t; needed for snapshots, set before any input
+    Continuation_Max_Bytes = 32, // value: ^c.size_t, needed for snapshots, set before any input
 }
 
 // What `ghostty_terminal_get()` reads.

@@ -1,11 +1,11 @@
 #   make            # optimized build (both packages)
 #   make dev        # unoptimized build (-vet -warnings-as-errors)
-#   make debug      # debug build (-debug; on Linux the daemon also gets -sanitize:address)
+#   make debug      # debug build (-debug, and on Linux the daemon also gets -sanitize:address)
 #   make release    # same as `make`
 #   make test       # run tests
 #   make web        # build the client and its page into build/ (needs Node)
 #   make demo       # run a local session: emulator, daemon, and the page on 127.0.0.1:8081 (Linux)
-#   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x; TARGET=wasm32 for the client's)
+#   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x, TARGET=wasm32 for the client's)
 #   make clean      # remove our build outputs
 #   make distclean  # also remove downloaded deps and the libghostty-vt build
 #

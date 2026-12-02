@@ -41,7 +41,7 @@ PARENB :: 0o400
 VTIME :: 5
 VMIN :: 6
 
-// Current settings; fails (ok = false) if `fd` isn't a terminal.
+// Current settings. Fails (ok = false) if `fd` isn't a terminal.
 tty_get :: proc(fd: linux.Fd) -> (termios: Termios, ok: bool) {
     ok = int(linux.ioctl(fd, TCGETS, uintptr(&termios))) >= 0
     return

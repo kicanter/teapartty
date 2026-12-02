@@ -21,7 +21,7 @@ RUN curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/z
     && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
     && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz
 
-# Node, for the Web PubSub emulator (runs TypeScript directly, so it needs >= 23.6; Debian ships 20)
+# Node, for the Web PubSub emulator (runs TypeScript directly, so it needs >= 23.6, and Debian ships 20)
 ARG NODE_VERSION=v24.23.0
 ARG NODE_SHA256=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
 RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \

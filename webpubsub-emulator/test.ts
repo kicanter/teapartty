@@ -39,43 +39,43 @@ async function connect(user: string, roles: string[]) {
 
 const daemon = await connect(`sh:${SESSION}`, [`webpubsub.joinLeaveGroup.${IN}`, `webpubsub.sendToGroup.${OUT}`]);
 const userRoles = [`webpubsub.joinLeaveGroup.${OUT}`, `webpubsub.sendToGroup.${IN}`];
-const alice = await connect("alice", userRoles);
-const bob = await connect("bob", userRoles);
+const kieran = await connect("kieran", userRoles);
+const harry = await connect("harry", userRoles);
 
 test("everyone joins their group", async () => {
     assert.equal((await daemon.request({ type: "joinGroup", group: IN })).success, true);
-    assert.equal((await alice.request({ type: "joinGroup", group: OUT })).success, true);
-    assert.equal((await bob.request({ type: "joinGroup", group: OUT })).success, true);
+    assert.equal((await kieran.request({ type: "joinGroup", group: OUT })).success, true);
+    assert.equal((await harry.request({ type: "joinGroup", group: OUT })).success, true);
 });
 
 test("user input reaches the daemon, stamped with the sender", async () => {
     const input = { version: 1, type: 1, epoch: 1, seq: 1, base64: "bHMK" };
-    assert.equal((await alice.request({ type: "sendToGroup", group: IN, dataType: "json", data: input })).success, true);
+    assert.equal((await kieran.request({ type: "sendToGroup", group: IN, dataType: "json", data: input })).success, true);
     const message = await daemon.next();
-    assert.deepEqual(message, { type: "message", from: "group", group: IN, dataType: "json", data: input, fromUserId: "alice" });
+    assert.deepEqual(message, { type: "message", from: "group", group: IN, dataType: "json", data: input, fromUserId: "kieran" });
 });
 
 test("daemon output reaches every user", async () => {
     const output = { version: 1, type: 7, seq: 1, base64: "aGkK" };
     assert.equal((await daemon.request({ type: "sendToGroup", group: OUT, dataType: "json", data: output })).success, true);
-    assert.deepEqual((await alice.next()).data, output);
-    assert.deepEqual((await bob.next()).data, output);
+    assert.deepEqual((await kieran.next()).data, output);
+    assert.deepEqual((await harry.next()).data, output);
 });
 
 test("users can't forge output or read input", async () => {
-    const forged = await alice.request({ type: "sendToGroup", group: OUT, dataType: "json", data: {} });
+    const forged = await kieran.request({ type: "sendToGroup", group: OUT, dataType: "json", data: {} });
     assert.equal(forged.success, false);
     assert.equal(forged.error.name, "Forbidden");
-    const snoop = await bob.request({ type: "joinGroup", group: IN });
+    const snoop = await harry.request({ type: "joinGroup", group: IN });
     assert.equal(snoop.success, false);
 });
 
 test("a user disconnecting tells the daemon, as a server message", async () => {
-    bob.socket.close();
+    harry.socket.close();
     const message = await daemon.next();
     assert.equal(message.from, "server");
     assert.equal(message.fromUserId, undefined);
-    assert.deepEqual(message.data, { version: 1, type: 6, userId: "bob" });
+    assert.deepEqual(message.data, { version: 1, type: 6, userId: "harry" });
 });
 
 test("connections without the subprotocol are refused", async () => {
@@ -89,5 +89,5 @@ test("connections without the subprotocol are refused", async () => {
 
 test("cleanup", () => {
     daemon.socket.close();
-    alice.socket.close();
+    kieran.socket.close();
 });
