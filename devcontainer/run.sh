@@ -21,7 +21,7 @@ tty_flags=()
 [[ -t 0 ]] && tty_flags=(-it)
 
 exec docker run --rm "${tty_flags[@]+"${tty_flags[@]}"}" \
-    --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    --user "$(id -u):$(id -g)" -e HOME=/home/dev \
     -e HOST=0.0.0.0 -e PORT="$PORT" -e WEB_PORT="$WEB_PORT" \
     -v "$PWD":/src -w /src \
     -p "127.0.0.1:${PORT}:${PORT}" -p "127.0.0.1:${WEB_PORT}:${WEB_PORT}" \

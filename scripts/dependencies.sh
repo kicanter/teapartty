@@ -143,7 +143,8 @@ check_all() {
     fi
 
     local tool package
-    for tool in clang wasm-ld make curl tar gzip xz sha256sum; do
+    # zsh is the session's default shell (teaparttyd's SESSION_SHELL).
+    for tool in clang wasm-ld make curl tar gzip xz sha256sum zsh; do
         case $tool in
         wasm-ld) package=lld ;;
         xz) package=$(package_for xz-utils xz xz) ;;

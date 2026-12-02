@@ -4,7 +4,7 @@ FROM debian:trixie
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils \
+        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils zsh \
     && rm -rf /var/lib/apt/lists/*
 
 # Odin (same build as dev-2026-11 nightly)
@@ -29,4 +29,8 @@ RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node
     && mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 && rm /tmp/node.tar.xz
 
 ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:$PATH
+
+# A home for whichever uid run.sh runs as. It has a .zshrc (Debian's recommended one) because zsh runs an
+# interactive first-run wizard for a user with no startup files, which would greet every session.
+RUN mkdir -m 1777 /home/dev && cp /etc/zsh/newuser.zshrc.recommended /home/dev/.zshrc
 WORKDIR /src
