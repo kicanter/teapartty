@@ -1,7 +1,8 @@
 // Odin bindings for libghostty-vt (v1.0.2).
 //
 // Links `system:ghostty-vt` by default. To link a specific static archive instead:
-//   `-collection:libghostty=/path/to/lib "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.a'
+//   `-collection:libghostty=/path/to/lib "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.a'"`
+// For wasm, link the merged object instead (`libghostty-vt.o`, see scripts/build-libghostty.sh).
 package ghostty
 
 import "core:c"

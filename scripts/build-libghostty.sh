@@ -33,4 +33,10 @@ tar -xzf libghostty-vt-$VERSION-deps.tar.gz
 rm -rf "$prefix"
 (cd libghostty-vt-$VERSION && "${ZIG:-zig}" build --prefix "$prefix" --system ../libghostty-vt-$VERSION-deps "${zig_flags[@]}")
 
+# Odin links foreign static lib imports into wasm modules as imports, not code, and only passes .o files to wasm-ld. So
+# merge the archive into one relocatable object (unused functions are still dropped at the final link).
+if [[ $target == wasm32 ]]; then
+    "${ZIG:-zig}" wasm-ld -r --whole-archive "$prefix/lib/libghostty-vt.a" -o "$prefix/lib/libghostty-vt.o"
+fi
+
 echo "built $prefix"

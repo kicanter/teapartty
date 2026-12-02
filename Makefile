@@ -15,6 +15,9 @@ COMMON := -collection:src=src -collection:bindings=bindings
 export ZIG
 LIBGHOSTTY := build/libghostty/native/lib/libghostty-vt.a
 LIBGHOSTTY_FLAGS := -collection:libghostty=$(dir $(LIBGHOSTTY)) "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.a'"
+# The client's wasm libghostty lib.
+LIBGHOSTTY_WASM := build/libghostty/wasm32/lib/libghostty-vt.o
+LIBGHOSTTY_WASM_FLAGS := -collection:libghostty=$(dir $(LIBGHOSTTY_WASM)) "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.o'"
 PKGS   := $(or $(PKG),daemon client)
 
 # Per-mode flags
@@ -47,6 +50,9 @@ libghostty:
 
 $(LIBGHOSTTY):
 	scripts/build-libghostty.sh native
+
+$(LIBGHOSTTY_WASM):
+	scripts/build-libghostty.sh wasm32
 
 clean:
 	rm -f build/teaparttyd build/teapartty.wasm build/*.o
