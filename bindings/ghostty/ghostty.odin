@@ -44,11 +44,39 @@ Terminal_Option :: enum c.int {
     Continuation_Max_Bytes = 32, // value: ^c.size_t; needed for snapshots, set before any input
 }
 
+// What `ghostty_terminal_get()` reads.
+Terminal_Data :: enum c.int {
+    Cols            = 1, // out: ^u16
+    Rows            = 2, // out: ^u16
+    Cursor_X        = 3, // out: ^u16, 0-based column
+    Cursor_Y        = 4, // out: ^u16, 0-based row within the active area
+    Cursor_Visible  = 7, // out: ^bool (DEC mode 25)
+    Scrollback_Rows = 15, // out: ^c.size_t, rows above the active area
+}
+
 Formatter_Option :: enum c.int {
     Emit   = 1, // value: ^Formatter_Format
     Unwrap = 2, // value: ^bool
     Trim   = 3, // value: ^bool
+    Extras = 5, // value: ^Formatter_Extras
 }
+
+// Terminal state the formatter adds to its output. The default is {.Palette, .Style, .Hyperlink}.
+Formatter_Extra :: enum u32 {
+    Palette          = 0,
+    Modes            = 1,
+    Scrolling_Region = 2,
+    Tabstops         = 3,
+    Pwd              = 4,
+    Keyboard         = 5,
+    Cursor           = 6,
+    Style            = 7,
+    Hyperlink        = 8,
+    Protection       = 9,
+    Kitty_Keyboard   = 10,
+    Charsets         = 11,
+}
+Formatter_Extras :: bit_set[Formatter_Extra;u32]
 
 Formatter_Format :: enum c.int {
     Plain = 0,
@@ -67,6 +95,7 @@ foreign ghostty_vt {
     terminal_set :: proc(terminal: Terminal, option: Terminal_Option, value: rawptr) -> Result ---
     terminal_resize :: proc(terminal: Terminal, cols, rows: u16, cell_width_px, cell_height_px: u32) -> Result ---
     terminal_vt_write :: proc(terminal: Terminal, data: [^]u8, len: c.size_t) ---
+    terminal_get :: proc(terminal: Terminal, data: Terminal_Data, out: rawptr) -> Result ---
 
     formatter_terminal_new :: proc(allocator: ^Allocator, out: ^Formatter, terminal: Terminal) -> Result ---
     formatter_set :: proc(formatter: Formatter, option: Formatter_Option, value: rawptr) -> Result ---

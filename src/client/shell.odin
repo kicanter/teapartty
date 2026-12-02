@@ -1,0 +1,17 @@
+// What the client calls in the web page's JS layer (web/shell.ts), which owns the WebSocket and the DOM.
+
+package client
+
+foreign import shell "teapartty"
+
+@(default_calling_convention = "contextless")
+foreign shell {
+    // Sends a protocol message (JSON) to the session's `in` group.
+    shell_send :: proc(json: string) ---
+    // Replaces the terminal's HTML. The cursor is at `cursor_row` (counting scrollback, 0-based) and `cursor_col`.
+    shell_render :: proc(html: string, cursor_row, cursor_col: int, cursor_visible: bool) ---
+    // Control changed: `controller` may now type, under `epoch`.
+    shell_control :: proc(controller: string, epoch: int, reason: int) ---
+    // The daemon dropped our input with `seq` for `reason` (a `lib.Reject_Reason`).
+    shell_rejected :: proc(seq: int, reason: int) ---
+}

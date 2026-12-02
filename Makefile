@@ -37,9 +37,9 @@ daemon: $(LIBGHOSTTY)
 	mkdir -p build
 	odin build src/daemon -out:build/teaparttyd $(MODE_FLAGS) $(DAEMON_FLAGS) $(COMMON) $(LIBGHOSTTY_FLAGS) $(FLAGS)
 
-client:
+client: $(LIBGHOSTTY_WASM)
 	mkdir -p build
-	odin build src/client -target:js_wasm32 -out:build/teapartty.wasm $(MODE_FLAGS) $(COMMON) $(FLAGS)
+	odin build src/client -target:js_wasm32 -out:build/teapartty.wasm $(MODE_FLAGS) $(COMMON) $(LIBGHOSTTY_WASM_FLAGS) $(FLAGS)
 
 test: $(LIBGHOSTTY)
 	odin test src/libteapartty -vet -warnings-as-errors $(COMMON) $(FLAGS)
