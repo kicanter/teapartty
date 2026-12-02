@@ -1,9 +1,10 @@
-# Linux dev environment for teapartty: builds and runs teaparttyd (Linux-only) and the Web PubSub emulator.
+# Linux dev environment for teapartty: builds and runs teaparttyd (Linux-only), the Web PubSub emulator, and the client
+# page, and has a headless Chromium for the browser tests.
 FROM debian:trixie
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates clang curl git libcurl4-openssl-dev lld make vim xz-utils \
+        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Odin (same build as dev-2026-11 nightly)

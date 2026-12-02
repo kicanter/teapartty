@@ -1,13 +1,13 @@
 {
   "name": "teapartty-tests",
   "private": true,
-  "description": "End-to-end tests: teaparttyd over the Web PubSub emulator (run in the dev container, after `make dev`)",
+  "description": "End-to-end tests: teaparttyd over the Web PubSub emulator (run in the dev container, after `make dev web`)",
   "type": "module",
   "engines": {
     "node": ">=23.6"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 session.test.ts control.test.ts snapshot.test.ts batching.test.ts resize.test.ts local.test.ts",
+    "test": "node --test --test-concurrency=1 session.test.ts control.test.ts snapshot.test.ts batching.test.ts resize.test.ts local.test.ts browser.test.ts",
     "check": "tsc"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/ws": "^8.18.2",
+    "puppeteer-core": "^25.19.0",
     "typescript": "^5.9.3"
   }
 }
