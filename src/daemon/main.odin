@@ -173,12 +173,19 @@ is_executable :: proc(path: string) -> bool {
     return linux.access(strings.clone_to_cstring(path, context.temp_allocator), linux.X_OK) == .NONE
 }
 
-// Our environment with TERM set to what libghostty emulates, nil-terminated for execve.
+// The daemon's own settings, which the container's shell doesn't get for security purposes.
+DAEMON_ENV :: []string{"WEBPUBSUB_URL", "SESSION_ID", "HOST_USER_ID", "SESSION_SHELL"}
+
+// Our environment without the daemon's settings and with TERM set to what libghostty emulates, nil-terminated for
+// execve.
 shell_env :: proc(allocator := context.allocator) -> []cstring {
     env, _ := os.environ(allocator)
     env_vars := make([dynamic]cstring, 0, len(env) + 2, allocator)
-    for kv in env {     // each `key=val` env var
+    vars: for kv in env {     // each `key=val` env var
         if strings.has_prefix(kv, "TERM=") {continue}
+        for name in DAEMON_ENV {
+            if strings.has_prefix(kv, name) && strings.has_prefix(kv[len(name):], "=") {continue vars}
+        }
         append(&env_vars, strings.clone_to_cstring(kv, allocator))
     }
     append(&env_vars, "TERM=xterm-256color", nil)

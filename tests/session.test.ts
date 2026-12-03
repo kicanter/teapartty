@@ -70,3 +70,15 @@ test("the shell is zsh by default, SESSION_SHELL picks another, and a bad one ex
     }));
     assert.equal(await exited(missing), 2);
 });
+
+test("the shell doesn't get the daemon's settings, so its Web PubSub token stays out of reach", async () => {
+    const port = freePort();
+    await startEmulator(port);
+    const daemon = await startDaemon(port, "no-token", "kieran", { SESSION_SHELL: "bash" });
+    const kieran = await connectUser(port, "no-token", "kieran");
+    await kieran.type('echo "env: ${WEBPUBSUB_URL:-none} ${SESSION_ID:-none} ${HOST_USER_ID:-none} ${SESSION_SHELL:-none} term=$TERM" end-$((1+1))\r', 1);
+    await kieran.waitForOutput("end-2");
+    assert.match(kieran.output(), /env: none none none none term=xterm-256color end-2/);
+    await kieran.type("exit\r", 1);
+    assert.equal(await exited(daemon.process), 0, daemon.log());
+});
