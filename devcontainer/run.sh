@@ -3,6 +3,8 @@
 # owned by root.
 # - PORT (default 8080) = Web PubSub emulator
 # - WEB_PORT (default 8081) = client web page
+# - SESSION_SHELL (default zsh) = the shell teaparttyd shares, the only one installed besides bash, e.g.
+#   SESSION_SHELL=fish devcontainer/run.sh make demo
 #
 # From another machine, reach them through an SSH tunnel:
 #   ssh -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 <host>
@@ -15,7 +17,8 @@ cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8080}"
 WEB_PORT="${WEB_PORT:-8081}"
-docker build -q -t teapartty-dev devcontainer > /dev/null
+SESSION_SHELL="${SESSION_SHELL:-zsh}"
+docker build -q --build-arg SESSION_SHELL="$SESSION_SHELL" -t teapartty-dev devcontainer > /dev/null
 
 tty_flags=()
 [[ -t 0 ]] && tty_flags=(-it)

@@ -4,7 +4,7 @@ FROM debian:trixie
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils zsh \
+        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Odin (same build as dev-2026-11 nightly)
@@ -30,7 +30,15 @@ RUN curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node
 
 ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:$PATH
 
-# A home for whichever uid run.sh runs as. It has a .zshrc (Debian's recommended one) because zsh runs an
+# The shell teaparttyd shares (its SESSION_SHELL), and only that one: a Debian package named like the shell, e.g.
+# zsh, nushell, fish, dash, ksh, tcsh (bash is always installed). Last, so switching shells reuses the layers above.
+ARG SESSION_SHELL=zsh
+RUN case "$SESSION_SHELL" in *[!a-z0-9.+-]* | "") echo "SESSION_SHELL must be a Debian package name" >&2; exit 1 ;; esac \
+    && apt-get update && apt-get install -y --no-install-recommends "$SESSION_SHELL" && rm -rf /var/lib/apt/lists/*
+ENV SESSION_SHELL=$SESSION_SHELL
+
+# A home for whichever uid run.sh runs as. For zsh it gets Debian's recommended .zshrc, because zsh runs an
 # interactive first-run wizard for a user with no startup files, which would greet every session.
-RUN mkdir -m 1777 /home/dev && cp /etc/zsh/newuser.zshrc.recommended /home/dev/.zshrc
+RUN mkdir -m 1777 /home/dev \
+    && if [ "$SESSION_SHELL" = zsh ]; then cp /etc/zsh/newuser.zshrc.recommended /home/dev/.zshrc; fi
 WORKDIR /src

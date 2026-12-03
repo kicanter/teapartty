@@ -143,8 +143,7 @@ check_all() {
     fi
 
     local tool package
-    # zsh is the session's default shell (teaparttyd's SESSION_SHELL).
-    for tool in clang wasm-ld make curl tar gzip xz sha256sum zsh; do
+    for tool in clang wasm-ld make curl tar gzip xz sha256sum; do
         case $tool in
         wasm-ld) package=lld ;;
         xz) package=$(package_for xz-utils xz xz) ;;
@@ -158,6 +157,23 @@ check_all() {
             add_package "$package"
         fi
     done
+
+    # The shell teaparttyd shares: SESSION_SHELL, zsh by default. A name is installed as the package of that name, a
+    # path has to exist already.
+    local session_shell=${SESSION_SHELL:-zsh}
+    if [[ $session_shell == */* ]]; then
+        if [[ -x $session_shell ]]; then
+            report ok shell "$session_shell"
+        else
+            report missing shell "$session_shell (SESSION_SHELL) isn't an executable"
+            problems+=("SESSION_SHELL=$session_shell doesn't exist, install it or unset SESSION_SHELL for zsh")
+        fi
+    elif command -v "$session_shell" > /dev/null; then
+        report ok shell "$(command -v "$session_shell")"
+    else
+        report missing shell "$session_shell, package $session_shell"
+        add_package "$session_shell"
+    fi
 
     # The toolchain downloads (and libcurl at runtime) need CA certificates, which minimal images leave out.
     if [[ -e /etc/ssl/certs/ca-certificates.crt || -e /etc/pki/tls/certs/ca-bundle.crt ]]; then
