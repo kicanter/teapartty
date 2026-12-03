@@ -1,0 +1,35 @@
+# infra
+
+Terraform for the Azure deployment, in East US by default. Session containers aren't in here. Functions creates them at
+runtime in `rg-teapartty-sessions`.
+
+Cosmos DB and the Function App's storage have keys and public access off and are only reachable through private
+endpoints. Web PubSub is public but takes signed tokens only. The Function App's identity can only manage container
+groups in the sessions resource group.
+
+## Usage
+
+Needs Terraform >= 1.9 and the Azure CLI.
+
+```sh
+az login
+cp terraform.tfvars.example terraform.tfvars   # set subscription_id and budget_emails
+terraform init
+terraform plan -out plan.tfplan
+terraform apply plan.tfplan
+```
+
+After the first apply:
+1. Build and push the session image: `sandbox/build.sh`, then
+   `sandbox/push.sh $(terraform output -raw registry) teapartty-session:dev teapartty-session:v1`.
+2. Once the Function App is deployed, set `web_pubsub_event_handler_url` and apply again.
+3. For the custom domain, set `custom_domain`, apply, then add the TXT record from
+   `terraform output -raw custom_domain_validation_token` and an ALIAS to `terraform output -raw static_web_app_hostname`.
+
+State is local and contains the Static Web App deployment token, so don't share it.
+
+## Projected Cost
+
+Roughly $1.25/day with Web PubSub on Free tier, $3/day on Standard tier. Most of it is the Static Web App (Standard),
+the three private endpoints, and the registry. Cosmos DB and Functions cost almost nothing idle. Budget alerts email at
+50, 80, and 100% of `budget_amount`.
