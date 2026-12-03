@@ -307,7 +307,8 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)) || $sw
         local download
         download=$(mktemp -d)
         echo "downloading $url"
-        curl -fsSL -o "$download/archive" "$url"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 10240 --speed-time 30 \
+            -o "$download/archive" "$url"
         echo "$sha  $download/archive" | sha256sum -c --quiet -
         rm -rf "${SHARE_DIR:?}/$directory"
         mkdir -p "$SHARE_DIR/$directory" "$BIN_DIR"

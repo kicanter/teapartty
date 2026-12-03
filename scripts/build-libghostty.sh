@@ -20,7 +20,9 @@ prefix="$PWD/build/libghostty/$target"
 # Download once and check against the hashes from the release's SHA256SUMS.
 mkdir -p "$deps" && cd "$deps"
 for f in libghostty-vt-$VERSION.tar.gz libghostty-vt-$VERSION-deps.tar.gz; do
-    [[ -f $f ]] || curl -sSfLO "https://release.files.ghostty.org/libghostty-vt/$VERSION/$f"
+    # Give up on a stalled connection and retry, instead of hanging forever.
+    [[ -f $f ]] || curl -sSfLO --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 10240 --speed-time 30 \
+        "https://release.files.ghostty.org/libghostty-vt/$VERSION/$f"
 done
 # sha256sum on Linux (shasum is often left out on minimal images), shasum on macOS.
 if command -v sha256sum > /dev/null; then checksum=(sha256sum -c -); else checksum=(shasum -a 256 -c -); fi

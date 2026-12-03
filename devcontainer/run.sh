@@ -18,7 +18,26 @@ cd "$(dirname "$0")/.."
 PORT="${PORT:-8080}"
 WEB_PORT="${WEB_PORT:-8081}"
 SESSION_SHELL="${SESSION_SHELL:-zsh}"
-docker build -q --build-arg SESSION_SHELL="$SESSION_SHELL" -t teapartty-dev devcontainer > /dev/null
+# Quiet when the image is already built. If building takes longer than a moment (the first build takes several minutes),
+# say so and show Docker's progress.
+build_log=$(mktemp)
+trap 'rm -f "$build_log"' EXIT
+docker build --progress=plain --build-arg SESSION_SHELL="$SESSION_SHELL" -t teapartty-dev devcontainer > "$build_log" 2>&1 &
+build_pid=$!
+sleep 2
+if kill -0 "$build_pid" 2> /dev/null; then
+    echo "Building the dev image (the first build takes several minutes)..." >&2
+    tail -n +1 -f "$build_log" >&2 &
+    tail_pid=$!
+fi
+build_status=0
+wait "$build_pid" || build_status=$?
+[[ -n ${tail_pid-} ]] && kill "$tail_pid" 2> /dev/null
+if ((build_status != 0)); then
+    [[ -z ${tail_pid-} ]] && cat "$build_log" >&2
+    echo "error: building the dev image failed" >&2
+    exit "$build_status"
+fi
 
 tty_flags=()
 [[ -t 0 ]] && tty_flags=(-it)
