@@ -23,7 +23,9 @@ export const Type = {
 // dotfiles nor hit zsh's first-run wizard, which runs when there are no startup files at all.
 const zdotdir = mkdtempSync(join(tmpdir(), "teapartty-zsh-"));
 writeFileSync(join(zdotdir, ".zshrc"), "");
-export const SHELL_ENV = { ZDOTDIR: zdotdir };
+// The tests type POSIX shell commands, so they run bash (every image has it) unless TEST_SHELL names another POSIX
+// shell, e.g. TEST_SHELL=zsh.
+export const SHELL_ENV = { ZDOTDIR: zdotdir, SESSION_SHELL: process.env.TEST_SHELL ?? "bash" };
 
 const children = new Set<ChildProcess>();
 const sockets = new Set<WebSocket>();

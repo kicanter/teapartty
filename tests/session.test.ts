@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { DAEMON, connectUser, daemonUrl, exited, freePort, startDaemon, startEmulator, track } from "./harness.ts";
 
 test("input from the host reaches the shell and its output comes back", async () => {
@@ -45,7 +45,9 @@ test("losing the connection mid-session exits with Connection_Lost (7)", async (
     assert.equal(await exited(daemon.process), 7, daemon.log());
 });
 
-test("the shell is zsh by default, SESSION_SHELL picks another, and a bad one exits with Usage (2)", async () => {
+const hasZsh = spawnSync("sh", ["-c", "command -v zsh"]).status === 0;
+
+test("the shell is zsh by default, SESSION_SHELL picks another, and a bad one exits with Usage (2)", { skip: !hasZsh && "zsh isn't installed" }, async () => {
     const port = freePort();
     await startEmulator(port);
 

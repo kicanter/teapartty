@@ -21,7 +21,7 @@ See `DEPENDENCIES.md` for what to install. The dev container has all needed depe
 ```sh
 devcontainer/run.sh            # a shell in the Linux dev container, binds project repo to /src for dev/testing purposes
 make dev web                   # daemon, client, and page into build/
-(cd tests && npm ci && npm test)   # needs a POSIX shell like zsh or bash for the tests
+(cd tests && npm ci && npm test)   # the tests run bash (always installed), TEST_SHELL=zsh to use zsh
 ```
 
 ## Local demo
