@@ -82,3 +82,15 @@ test("the shell doesn't get the daemon's settings, so its Web PubSub token stays
     await kieran.type("exit\r", 1);
     assert.equal(await exited(daemon.process), 0, daemon.log());
 });
+
+test("SESSION_UID and SESSION_GID must be numbers, and switching to another user needs root (Usage, 2)", async () => {
+    const run = (env: Record<string, string>) => exited(track(spawn(DAEMON, [], {
+        env: { ...process.env, WEBPUBSUB_URL: daemonUrl(freePort(), "nowhere"), SESSION_ID: "nowhere", HOST_USER_ID: "kieran", ...env },
+        stdio: "ignore",
+    })));
+    assert.equal(await run({ SESSION_UID: "abc", SESSION_GID: "1000" }), 2);
+    assert.equal(await run({ SESSION_UID: "1000" }), 2); // GID missing
+    if (process.getuid!() !== 0) assert.equal(await run({ SESSION_UID: "12345", SESSION_GID: "12345" }), 2);
+    // Its own uid and gid need no switch, so it gets as far as connecting (nothing is listening: Connect_Failed, 5).
+    assert.equal(await run({ SESSION_UID: String(process.getuid!()), SESSION_GID: String(process.getgid!()) }), 5);
+});

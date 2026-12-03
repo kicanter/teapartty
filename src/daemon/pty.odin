@@ -19,6 +19,14 @@ Winsize :: struct {
     y_pixels: u16,
 }
 
+// Who the child shell process runs as. With `switch_user`, the child (forked from a daemon running as root) gives the
+// PTY to uid:gid and drops to it before exec, so the shell can't read the daemon's memory or environment.
+Shell_User :: struct {
+    switch_user: bool,
+    uid:         linux.Uid,
+    gid:         linux.Gid,
+}
+
 // Our end of the PTY and the child running on the other end.
 Pty :: struct {
     master: linux.Fd,
@@ -35,7 +43,7 @@ Pty_Error :: enum {
 
 // Starts `argv` (nil-terminated, and argv[0] must be a path since execve doesn't search PATH) on a new PTY of the
 // given size. The child gets its own session with the PTY as its controlling terminal and stdio.
-pty_spawn :: proc(argv: []cstring, envp: []cstring, cols, rows: u16) -> (pty: Pty, err: Pty_Error) {
+pty_spawn :: proc(argv: []cstring, envp: []cstring, cols, rows: u16, user := Shell_User{}) -> (pty: Pty, err: Pty_Error) {
     // Creates pty master and slave
     master, oerr := linux.open("/dev/ptmx", {.RDWR, .NOCTTY, .CLOEXEC})
     if oerr != nil {return {}, .Open}
@@ -66,6 +74,15 @@ pty_spawn :: proc(argv: []cstring, envp: []cstring, cols, rows: u16) -> (pty: Pt
         if serr != nil {linux.exit(126)}     // 126/127 are the shell's "can't execute" / "not found" codes
         linux.ioctl(slave, TIOCSCTTY, 0)
         linux.ioctl(slave, TIOCSWINSZ, uintptr(&winsize))
+        if user.switch_user {
+            // The PTY becomes the user's (like login does), so programs that reopen /dev/tty still can. Groups go
+            // first, since dropping the uid takes away the right to change them.
+            if linux.fchown(slave, user.uid, user.gid) != .NONE {linux.exit(126)}
+            if linux.fchmod(slave, {.IRUSR, .IWUSR, .IWGRP}) != .NONE {linux.exit(126)}
+            if linux.setgroups({}) != .NONE {linux.exit(126)}
+            if linux.setgid(user.gid) != .NONE {linux.exit(126)}
+            if linux.setuid(user.uid) != .NONE {linux.exit(126)}
+        }
         linux.dup2(slave, 0)
         linux.dup2(slave, 1)
         linux.dup2(slave, 2)

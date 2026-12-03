@@ -4,6 +4,7 @@ import "core:c"
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 
@@ -70,8 +71,9 @@ run_local :: proc() -> Result {
 
     // Start shell on pty new pty
     argv, shell_ok := shell_argv(context.temp_allocator)
-    if !shell_ok {return .Usage}
-    pty, err := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows)
+    user, user_ok := shell_user()
+    if !shell_ok || !user_ok {return .Usage}
+    pty, err := pty_spawn(argv, shell_env(context.temp_allocator), cols, rows, user)
     if err != .None {
         log.errorf("couldn't start the shell on a PTY: %v", err)
         return .Pty_Failed
@@ -174,7 +176,27 @@ is_executable :: proc(path: string) -> bool {
 }
 
 // The daemon's own settings, which the container's shell doesn't get for security purposes.
-DAEMON_ENV :: []string{"WEBPUBSUB_URL", "SESSION_ID", "HOST_USER_ID", "SESSION_SHELL"}
+DAEMON_ENV :: []string{"WEBPUBSUB_URL", "SESSION_ID", "HOST_USER_ID", "SESSION_SHELL", "SESSION_UID", "SESSION_GID"}
+
+// The user the shell runs as: SESSION_UID and SESSION_GID (both or neither). Unset means the daemon's own user.
+// Switching needs the daemon to run as root, as it does in the session image.
+shell_user :: proc() -> (user: Shell_User, ok: bool) {
+    uid_text := os.get_env("SESSION_UID", context.temp_allocator)
+    gid_text := os.get_env("SESSION_GID", context.temp_allocator)
+    if uid_text == "" && gid_text == "" {return {}, true}
+    uid, uid_ok := strconv.parse_u64(uid_text)
+    gid, gid_ok := strconv.parse_u64(gid_text)
+    if !uid_ok || !gid_ok || uid > u64(max(u32)) || gid > u64(max(u32)) {
+        log.errorf("SESSION_UID and SESSION_GID must both be numbers, got %q and %q", uid_text, gid_text)
+        return {}, false
+    }
+    if linux.Uid(uid) == linux.getuid() && linux.Gid(gid) == linux.getgid() {return {}, true}     // already them
+    if linux.getuid() != 0 {
+        log.errorf("running the shell as uid %d needs the daemon to run as root", uid)
+        return {}, false
+    }
+    return Shell_User{switch_user = true, uid = linux.Uid(uid), gid = linux.Gid(gid)}, true
+}
 
 // Our environment without the daemon's settings and with TERM set to what libghostty emulates, nil-terminated for
 // execve.
