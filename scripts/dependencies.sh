@@ -3,7 +3,7 @@
 # Facilitates dependency installation for a new dev machine (Linux-only). It checks every dependency, shows what's
 # missing and how it would install it, asks, then installs:
 # - system packages with apt, pacman, or dnf (through sudo unless run as root)
-# - the pinned Odin, Zig, and (if the system's is missing or too old) Node, downloaded and checked against their
+# - the pinned Odin, Zig, Go, and (if the system's is missing or too old) Node, downloaded and checked against their
 #   SHA-256s, into ~/.local/share/<name>-<version> with links in ~/.local/bin
 # - the Node packages for web/, tests/, and webpubsub-emulator/
 #
@@ -39,6 +39,8 @@ ZIG_VERSION=0.17 # libghostty-vt 1.0.2 needs 0.17.x
 NODE_RELEASE=v24.23.0
 NODE_MIN_MAJOR=23
 NODE_MIN_MINOR=6
+GO_RELEASE=1.27.4
+GO_MIN_MINOR=26 # go.mod in api/ needs Go >= 1.26
 
 case $(uname -m) in
 x86_64)
@@ -48,6 +50,8 @@ x86_64)
     zig_sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
     node_asset=node-$NODE_RELEASE-linux-x64.tar.xz
     node_sha=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
+    go_asset=go$GO_RELEASE.linux-amd64.tar.gz
+    go_sha=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
     ;;
 aarch64)
     odin_asset=odin-linux-arm64-$ODIN_RELEASE.tar.gz
@@ -56,6 +60,8 @@ aarch64)
     zig_sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
     node_asset=node-$NODE_RELEASE-linux-arm64.tar.xz
     node_sha=2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b
+    go_asset=go$GO_RELEASE.linux-arm64.tar.gz
+    go_sha=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
     ;;
 *)
     echo "error: no pinned toolchains for $(uname -m)" >&2
@@ -65,6 +71,7 @@ esac
 odin_url=https://github.com/odin-lang/Odin/releases/download/$ODIN_RELEASE/$odin_asset
 zig_url=https://ziglang.org/download/$ZIG_RELEASE/$zig_asset
 node_url=https://nodejs.org/dist/$NODE_RELEASE/$node_asset
+go_url=https://go.dev/dl/$go_asset
 
 SHARE_DIR=${XDG_DATA_HOME:-$HOME/.local/share}
 BIN_DIR=$HOME/.local/bin
@@ -140,6 +147,15 @@ check_all() {
         report missing node "need >= $NODE_MIN_MAJOR.$NODE_MIN_MINOR$(command -v node > /dev/null && echo ", found $(node --version)")"
         # Arch's Node is current. Debian's is too old, so it's downloaded there.
         if [[ $package_manager == pacman ]]; then add_package nodejs npm; else toolchains+=(node); fi
+    fi
+
+    local go_minor=0
+    if command -v go > /dev/null; then go_minor=$(go env GOVERSION | sed -n 's/^go1\.\([0-9]*\).*/\1/p'); fi
+    if ((${go_minor:-0} >= GO_MIN_MINOR)); then
+        report ok go "$(go env GOVERSION)"
+    else
+        report missing go "need >= 1.$GO_MIN_MINOR$(command -v go > /dev/null && echo ", found $(go env GOVERSION)")"
+        toolchains+=(go)
     fi
 
     local tool package
@@ -263,6 +279,7 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)) || $sw
         odin) url=$odin_url directory=odin-$ODIN_RELEASE links="odin" ;;
         zig) url=$zig_url directory=zig-$ZIG_RELEASE links="zig" ;;
         node) url=$node_url directory=node-$NODE_RELEASE links="node npm npx" ;;
+        go) url=$go_url directory=go-$GO_RELEASE links="go gofmt" ;;
         esac
         echo "  $toolchain: $url"
         echo "    into $SHARE_DIR/$directory, linked from $BIN_DIR"
@@ -324,6 +341,7 @@ if ((${#packages[@]} + ${#optional_packages[@]} + ${#toolchains[@]} > 0)) || $sw
         odin) install_toolchain "$odin_url" "$odin_sha" "odin-$ODIN_RELEASE" odin ;;
         zig) install_toolchain "$zig_url" "$zig_sha" "zig-$ZIG_RELEASE" zig ;;
         node) install_toolchain "$node_url" "$node_sha" "node-$NODE_RELEASE" bin/node bin/npm bin/npx ;;
+        go) install_toolchain "$go_url" "$go_sha" "go-$GO_RELEASE" bin/go bin/gofmt ;;
         esac
     done
 
@@ -352,6 +370,6 @@ done
 
 echo
 if [[ ":$original_path:" != *":$BIN_DIR:"* ]]; then
-    echo "Add $BIN_DIR to your PATH (e.g. in ~/.bashrc) so odin, zig, and node are found outside this script."
+    echo "Add $BIN_DIR to your PATH (e.g. in ~/.bashrc) so odin, zig, node, and go are found outside this script."
 fi
 echo "All set: make dev web, then make demo or (cd tests && npm test)."

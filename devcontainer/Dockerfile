@@ -31,7 +31,15 @@ RUN $CURL -o /tmp/node.tar.xz "https://nodejs.org/dist/${NODE_VERSION}/node-${NO
     && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
     && mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 && rm /tmp/node.tar.xz
 
-ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:$PATH
+# Go, for the control plane (api/), which runs on Azure Functions as a custom handler
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+RUN $CURL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+    && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
+    && mkdir -p /opt/go && tar -xzf /tmp/go.tar.gz -C /opt/go --strip-components=1 && rm /tmp/go.tar.gz
+
+# GOTOOLCHAIN=local: build with this Go, never download another one.
+ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:/opt/go/bin:$PATH GOTOOLCHAIN=local
 
 # The shell teaparttyd shares (its SESSION_SHELL), and only that one: a Debian package named like the shell, e.g.
 # zsh, nushell, fish, dash, ksh, tcsh (bash is always installed). Last, so switching shells reuses the layers above.
