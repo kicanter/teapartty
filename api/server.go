@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// The control plane's HTTP API. Every route but the events takes a signed-in user (see principal.go).
+//
+//	POST   /api/v1/sessions             create a session and start its daemon (the caller is the host)
+//	GET    /api/v1/sessions/{id}        a session's details, for its members
+//	DELETE /api/v1/sessions/{id}        end a session, host only
+//	POST   /api/v1/sessions/{id}/join   become a member and get a Web PubSub connection URL
+//	POST   /api/v1/events/{event}       Web PubSub's connected and disconnected events (see events.go)
+type server struct {
+	store           store
+	realtime        realtime
+	sandboxes       sandboxes
+	events          eventAuth
+	webPubSubOrigin string // the host Web PubSub's event requests say they come from
+	log             *slog.Logger
+}
+
+const (
+	// Concurrent sessions one user can host, so nobody can start containers without limit.
+	maxHostedSessions = 2
+	maxTitleLength    = 100
+	// A user's connection URL is only used to connect, which keeps working after the token expires.
+	userTokenLifetime   = time.Hour
+	daemonTokenLifetime = sessionLifetime + 10*time.Minute
+	// A session whose daemon never connects is given up on after this long.
+	startTimeout = 10 * time.Minute
+)
+
+func (s *server) routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/sessions", s.signedIn(s.createSession))
+	mux.HandleFunc("GET /api/v1/sessions/{id}", s.signedIn(s.getSession))
+	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.signedIn(s.deleteSession))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/join", s.signedIn(s.joinSession))
+	mux.HandleFunc("OPTIONS /api/v1/events/{event}", s.eventsOptions)
+	mux.HandleFunc("POST /api/v1/events/{event}", s.event)
+	// The Functions host invokes the cleanup timer as a POST to the function's name.
+	mux.HandleFunc("POST /cleanup", s.cleanupTimer)
+	return mux
+}
+
+type signedInHandler func(writer http.ResponseWriter, request *http.Request, caller principal)
+
+func (s *server) signedIn(handler signedInHandler) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		caller, err := principalFrom(request)
+		if err != nil {
+			writeError(writer, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		handler(writer, request, caller)
+	}
+}
+
+func writeJSON(writer http.ResponseWriter, status int, body any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	json.NewEncoder(writer).Encode(body)
+}
+
+func writeError(writer http.ResponseWriter, status int, message string) {
+	writeJSON(writer, status, map[string]string{"error": message})
+}
+
+// What members see of a session. User ids are session-scoped, matching what the daemon sees.
+type sessionView struct {
+	ID         string       `json:"id"`
+	Title      string       `json:"title"`
+	Status     string       `json:"status"`
+	HostUserID string       `json:"hostUserId"`
+	You        string       `json:"you"`
+	Members    []memberView `json:"members"`
+}
+
+type memberView struct {
+	UserID string `json:"userId"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+}
+
+func view(s *session, caller principal) sessionView {
+	host, _ := parseUserID(s.HostUserID)
+	result := sessionView{ID: s.ID, Title: s.Title, Status: s.Status, HostUserID: host.scoped(s.ID), You: caller.user.scoped(s.ID)}
+	for _, m := range s.Members {
+		user, _ := parseUserID(m.UserID)
+		result.Members = append(result.Members, memberView{UserID: user.scoped(s.ID), Name: m.Name, Online: m.Online})
+	}
+	return result
+}
+
+func (s *server) createSession(writer http.ResponseWriter, request *http.Request, caller principal) {
+	var body struct {
+		Title string `json:"title"`
+	}
+	if request.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096)).Decode(&body); err != nil {
+			writeError(writer, http.StatusBadRequest, "body must be JSON like {\"title\": \"...\"}")
+			return
+		}
+	}
+	title := strings.TrimSpace(body.Title)
+	if len(title) > maxTitleLength {
+		writeError(writer, http.StatusBadRequest, "title is too long")
+		return
+	}
+	ctx := request.Context()
+	hosted, err := s.store.countHostedBy(ctx, caller.user)
+	if err != nil {
+		s.fail(writer, "counting hosted sessions", err)
+		return
+	}
+	if hosted >= maxHostedSessions {
+		writeError(writer, http.StatusTooManyRequests, "you're already hosting the most sessions allowed; end one first")
+		return
+	}
+
+	now := time.Now().UTC()
+	created := &session{
+		ID: newSessionID(), Title: title, HostUserID: caller.user.String(), Status: statusStarting,
+		Members:   []member{{UserID: caller.user.String(), Name: caller.name, JoinedAt: now}},
+		CreatedAt: now, TTL: int((sessionLifetime + endedRetention) / time.Second),
+	}
+	if err := s.store.create(ctx, created); err != nil {
+		s.fail(writer, "creating a session", err)
+		return
+	}
+	daemonURL, err := s.realtime.clientURL(ctx, daemonUserID(created.ID), daemonRoles(created.ID), daemonTokenLifetime)
+	if err == nil {
+		err = s.sandboxes.start(ctx, sandboxConfig{webPubSubURL: daemonURL, sessionID: created.ID, hostUserID: caller.user.scoped(created.ID)})
+	}
+	if err != nil {
+		s.store.update(context.WithoutCancel(ctx), created.ID, func(stored *session) bool { stored.end(); return true })
+		s.fail(writer, "starting a session's daemon", err)
+		return
+	}
+	s.log.Info("session created", "session", created.ID, "host", caller.user.String())
+	writeJSON(writer, http.StatusCreated, map[string]string{"id": created.ID, "title": created.Title, "url": "/s/" + created.ID})
+}
+
+// Reads the session, answering 404 if there's none (or the id isn't a session id).
+func (s *server) readSession(writer http.ResponseWriter, request *http.Request) (*session, bool) {
+	id := request.PathValue("id")
+	if !validSessionID(id) {
+		writeError(writer, http.StatusNotFound, "no such session")
+		return nil, false
+	}
+	found, err := s.store.read(request.Context(), id)
+	if errors.Is(err, errNotFound) {
+		writeError(writer, http.StatusNotFound, "no such session")
+		return nil, false
+	}
+	if err != nil {
+		s.fail(writer, "reading a session", err)
+		return nil, false
+	}
+	return found, true
+}
+
+func (s *server) getSession(writer http.ResponseWriter, request *http.Request, caller principal) {
+	current, ok := s.readSession(writer, request)
+	if !ok {
+		return
+	}
+	if current.member(caller.user) == nil {
+		writeError(writer, http.StatusForbidden, "join the session first")
+		return
+	}
+	writeJSON(writer, http.StatusOK, view(current, caller))
+}
+
+func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, caller principal) {
+	current, ok := s.readSession(writer, request)
+	if !ok {
+		return
+	}
+	if current.Status == statusEnded {
+		writeError(writer, http.StatusGone, "the session has ended")
+		return
+	}
+	ctx := request.Context()
+	current, err := s.store.update(ctx, current.ID, func(stored *session) bool {
+		if existing := stored.member(caller.user); existing != nil {
+			if existing.Name == caller.name {
+				return false
+			}
+			existing.Name = caller.name
+			return true
+		}
+		stored.Members = append(stored.Members, member{UserID: caller.user.String(), Name: caller.name, JoinedAt: time.Now().UTC()})
+		return true
+	})
+	if err != nil {
+		s.fail(writer, "joining a session", err)
+		return
+	}
+	connectionURL, err := s.realtime.clientURL(ctx, caller.user.scoped(current.ID), userRoles(current.ID), userTokenLifetime)
+	if err != nil {
+		s.fail(writer, "minting a connection URL", err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"connectionUrl": connectionURL, "session": view(current, caller)})
+}
+
+func (s *server) deleteSession(writer http.ResponseWriter, request *http.Request, caller principal) {
+	current, ok := s.readSession(writer, request)
+	if !ok {
+		return
+	}
+	// Checked against the stored host, never anything the caller sends.
+	if current.HostUserID != caller.user.String() {
+		writeError(writer, http.StatusForbidden, "only the host can end the session")
+		return
+	}
+	if err := s.endSession(request.Context(), current.ID); err != nil {
+		s.fail(writer, "ending a session", err)
+		return
+	}
+	s.log.Info("session ended by its host", "session", current.ID)
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+// Stops the session's daemon and marks the session ended.
+func (s *server) endSession(ctx context.Context, sessionID string) error {
+	if err := s.sandboxes.stop(ctx, sessionID); err != nil {
+		return err
+	}
+	_, err := s.store.update(ctx, sessionID, func(stored *session) bool {
+		if stored.Status == statusEnded {
+			return false
+		}
+		stored.end()
+		return true
+	})
+	return err
+}
+
+func (s *server) fail(writer http.ResponseWriter, doing string, err error) {
+	s.log.Error(doing, "error", err)
+	writeError(writer, http.StatusInternalServerError, "something went wrong "+doing)
+}
