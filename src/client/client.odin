@@ -47,6 +47,12 @@ send :: proc(message: $T) {
 }
 
 // Request a full snapshot from the daemon.
+// Asks again while a snapshot hasn't come: the first request is lost if the daemon wasn't connected yet (a session
+// that's still starting).
+retry_snapshot :: proc(client: ^Client) {
+    if client.waiting {send(lib.Snapshot_Request{})}
+}
+
 request_snapshot :: proc(client: ^Client) {
     if client.waiting {return}
     client.waiting = true
