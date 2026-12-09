@@ -79,13 +79,16 @@ resource "azurerm_function_app_flex_consumption" "api" {
     COSMOS_DATABASE                  = azurerm_cosmosdb_sql_database.main.name
     COSMOS_CONTAINER                 = azurerm_cosmosdb_sql_container.sessions.name
     WEBPUBSUB_ENDPOINT               = "https://${azurerm_web_pubsub.main.hostname}"
-    WEBPUBSUB_HUB                    = azurerm_web_pubsub_hub.main.name
+    WEBPUBSUB_HUB                    = var.name # the hub's name (not a reference: the hub depends on this app)
     SUBSCRIPTION_ID                  = data.azurerm_client_config.current.subscription_id
     SESSIONS_RESOURCE_GROUP          = azurerm_resource_group.sessions.name
     SESSIONS_LOCATION                = var.location
     SESSION_IMAGE                    = "${azurerm_container_registry.main.login_server}/${var.session_image}"
     SESSION_REGISTRY                 = azurerm_container_registry.main.login_server
     SESSION_IDENTITY_ID              = azurerm_user_assigned_identity.sessions.id
+    TENANT_ID                        = data.azurerm_client_config.current.tenant_id
+    EVENTS_AUDIENCE                  = azurerm_user_assigned_identity.events.client_id
+    EVENTS_CALLER_OBJECT_ID          = azurerm_web_pubsub.main.identity[0].principal_id
   }
 
   site_config {}
@@ -156,4 +159,23 @@ resource "azurerm_cosmosdb_sql_role_assignment" "api" {
   role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
   principal_id        = local.api_principal_id
   scope               = azurerm_cosmosdb_account.main.id
+}
+
+# Linking the app to the Static Web App makes it accept only requests through the Static Web App. Web PubSub's events
+# come straight to the app, so their paths are excluded, and api/events.go checks their Entra token itself. This
+# patches only that setting on the auth configuration the link creates.
+resource "azapi_update_resource" "api_events_auth" {
+  type      = "Microsoft.Web/sites/config@2024-04-01"
+  name      = "authsettingsV2"
+  parent_id = azurerm_function_app_flex_consumption.api.id
+
+  body = {
+    properties = {
+      globalValidation = {
+        excludedPaths = ["/api/v1/events/connected", "/api/v1/events/disconnected"]
+      }
+    }
+  }
+
+  depends_on = [azurerm_static_web_app_function_app_registration.api]
 }

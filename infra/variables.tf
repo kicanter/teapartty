@@ -27,12 +27,6 @@ variable "session_image" {
   default     = "teapartty-session:v1"
 }
 
-variable "web_pubsub_event_handler_url" {
-  description = "The Functions endpoint that receives Web PubSub's disconnected events. Leave null until the Function App is deployed, then set it and apply again."
-  type        = string
-  default     = null
-}
-
 variable "custom_domain" {
   description = "Custom domain for the Static Web App (e.g. teapartty.app). Leave null until the DNS records can be added."
   type        = string

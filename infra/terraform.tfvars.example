@@ -3,5 +3,4 @@ subscription_id = "00000000-0000-0000-0000-000000000000"
 budget_emails   = ["you@example.com"]
 
 # web_pubsub_sku               = "Standard_S1"   # if needing more connections/messages than Free_F1 tier
-# web_pubsub_event_handler_url = "https://<function app>/api/events"   # TODO: once the Function App is deployed
 # custom_domain                = "teapartty.app" # TODO: once we can add the DNS records
