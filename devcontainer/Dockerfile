@@ -38,8 +38,10 @@ RUN $CURL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.g
     && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
     && mkdir -p /opt/go && tar -xzf /tmp/go.tar.gz -C /opt/go --strip-components=1 && rm /tmp/go.tar.gz
 
-# GOTOOLCHAIN=local: build with this Go, never download another one.
-ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:/opt/go/bin:$PATH GOTOOLCHAIN=local
+# GOTOOLCHAIN=local: build with this Go, never download another one. Its module and build caches live in the
+# checkout's build/ directory, since the container is thrown away after each run.
+ENV PATH=/opt/odin:/opt/zig:/opt/node/bin:/opt/go/bin:$PATH GOTOOLCHAIN=local \
+    GOMODCACHE=/src/build/go/mod GOCACHE=/src/build/go/cache
 
 # The shell teaparttyd shares (its SESSION_SHELL), and only that one: a Debian package named like the shell, e.g.
 # zsh, nushell, fish, dash, ksh, tcsh (bash is always installed). Last, so switching shells reuses the layers above.

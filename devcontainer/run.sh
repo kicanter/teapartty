@@ -44,7 +44,7 @@ tty_flags=()
 
 exec docker run --rm "${tty_flags[@]+"${tty_flags[@]}"}" \
     --user "$(id -u):$(id -g)" -e HOME=/home/dev \
-    -e HOST=0.0.0.0 -e PORT="$PORT" -e WEB_PORT="$WEB_PORT" \
+    -e HOST=0.0.0.0 -e PORT="$PORT" -e WEB_PORT="$WEB_PORT" ${GOPROXY:+-e GOPROXY="$GOPROXY"} \
     -v "$PWD":/src -w /src \
     -p "127.0.0.1:${PORT}:${PORT}" -p "127.0.0.1:${WEB_PORT}:${WEB_PORT}" \
     teapartty-dev "${@:-bash}"
