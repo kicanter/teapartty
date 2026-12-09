@@ -19,12 +19,15 @@ terraform plan -out plan.tfplan
 terraform apply plan.tfplan
 ```
 
-After the first apply:
+After the first apply, from the repo's root:
 1. Build and push the session image: `sandbox/build.sh`, then
-   `sandbox/push.sh $(terraform output -raw registry) teapartty-session:dev teapartty-session:v1`.
-2. Once the Function App is deployed, set `web_pubsub_event_handler_url` and apply again.
+   `sandbox/push.sh $(terraform -chdir=infra output -raw registry) teapartty-session:dev teapartty-session:v1`.
+2. Build the control plane and page (`devcontainer/run.sh make release site api-package`), then deploy them with
+   `scripts/deploy.sh`.
 3. For the custom domain, set `custom_domain`, apply, then add the TXT record from
    `terraform output -raw custom_domain_validation_token` and an ALIAS to `terraform output -raw static_web_app_hostname`.
+
+Sign-in is Static Web Apps' built-in Microsoft and GitHub login, so there's nothing to configure for it.
 
 State is local and contains the Static Web App deployment token, so don't share it.
 
