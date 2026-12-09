@@ -1,6 +1,10 @@
-// Local emulator of Azure Web PubSub, for local dev. Implements the `json.webpubsub.azure.v1` subprotocol. It also
-// emulates Azure Functions one realtime job we need, that is, when a user disconnects, send a "user left" message to
-// the session's `in` group (daemon).
+// Local emulator of Azure Web PubSub, for local dev. Implements the `json.webpubsub.azure.v1` subprotocol, and the
+// parts of the server side the control plane (api/) uses:
+// - POST /api/hubs/<hub>/groups/<group>/:send sends JSON to a group as the server (no auth: loopback dev only)
+// - with EVENT_HANDLER_URL (e.g. http://127.0.0.1:8082/api/v1/events/{event}), connected and disconnected events are
+//   posted there the way Web PubSub's event handler does
+// Without EVENT_HANDLER_URL it does the control plane's job itself: when a user disconnects, it sends a "user left"
+// message to their session's `in` group (daemon).
 //
 // Clients connect to ws://127.0.0.1:<port>/client/hubs/<hub>?user=<id>&role=<role>&role=...
 // Default port is 8080, default host is 127.0.0.1
@@ -16,6 +20,7 @@ const SUBPROTOCOL = "json.webpubsub.azure.v1";
 const HOST = process.env.HOST ?? "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 8080);
 const VERBOSE = process.env.LOG === "debug";
+const EVENT_HANDLER_URL = process.env.EVENT_HANDLER_URL;
 
 // Message type numbers from src/libteapartty/lib.odin
 const MESSAGE_TYPE_NAMES: Record<number, string> = {
@@ -193,8 +198,55 @@ function userLeft(connection: Connection) {
     }
 }
 
-const server = createServer((_request, response) => {
-    response.writeHead(426).end("websocket only\n");
+// Posts a system event to the event handler, with the CloudEvents headers Web PubSub uses.
+async function postEvent(connection: Connection, event: "connected" | "disconnected") {
+    if (!EVENT_HANDLER_URL) return;
+    const headers = {
+        "Content-Type": "application/json",
+        "WebHook-Request-Origin": `${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`,
+        "ce-specversion": "1.0",
+        "ce-type": `azure.webpubsub.sys.${event}`,
+        "ce-source": `/hubs/teapartty/client/${connection.id}`,
+        "ce-id": `${connection.id}-${event}`,
+        "ce-userId": connection.userId,
+        "ce-connectionId": connection.id,
+        "ce-hub": "teapartty",
+        "ce-eventName": event,
+    };
+    try {
+        const response = await fetch(EVENT_HANDLER_URL.replace("{event}", event), {
+            method: "POST", headers, body: event === "disconnected" ? JSON.stringify({ reason: "" }) : "{}",
+        });
+        log(`event ${event} for ${connection.userId} -> ${response.status}`);
+    } catch (error) {
+        log(`event ${event} for ${connection.userId} failed: ${error}`);
+    }
+}
+
+// The server API's send to group: POST /api/hubs/<hub>/groups/<group>/:send with a JSON body.
+const server = createServer((request, response) => {
+    const match = /^\/api\/hubs\/[^/]+\/groups\/([^/]+)\/:send$/.exec(new URL(request.url ?? "/", "http://localhost").pathname);
+    if (request.method !== "POST" || !match) {
+        response.writeHead(426).end("websocket only\n");
+        return;
+    }
+    const group = decodeURIComponent(match[1]);
+    let body = "";
+    request.on("data", chunk => { body += chunk; });
+    request.on("end", () => {
+        let data: unknown;
+        try {
+            data = JSON.parse(body);
+        } catch {
+            response.writeHead(400).end("body must be JSON\n");
+            return;
+        }
+        logMessage("(server)", group, data);
+        for (const target of groups.get(group) ?? []) {
+            send(target, { type: "message", from: "server", dataType: "json", data });
+        }
+        response.writeHead(202).end();
+    });
 });
 
 const sockets = new WebSocketServer({
@@ -219,6 +271,7 @@ sockets.on("connection", (socket, request) => {
     };
     log(`${userId} connected (${connection.id}, roles: ${connection.roles.join(" ") || "none"})`);
     send(connection, { type: "system", event: "connected", userId, connectionId: connection.id });
+    postEvent(connection, "connected");
 
     socket.on("message", raw => {
         let frame: unknown;
@@ -233,11 +286,13 @@ sockets.on("connection", (socket, request) => {
 
     socket.on("close", () => {
         log(`${userId} disconnected (${connection.id})`);
-        userLeft(connection);
+        if (EVENT_HANDLER_URL) postEvent(connection, "disconnected");
+        else userLeft(connection);
         for (const group of [...connection.groups]) leave(connection, group);
     });
 });
 
 server.listen(PORT, HOST, () => {
-    log(`Web PubSub emulator listening on ws://${HOST}:${PORT}/client/hubs/<hub>${VERBOSE ? " (LOG=debug)" : ""}`);
+    log(`Web PubSub emulator listening on ws://${HOST}:${PORT}/client/hubs/<hub>${VERBOSE ? " (LOG=debug)" : ""}` +
+        (EVENT_HANDLER_URL ? `, events to ${EVENT_HANDLER_URL}` : ""));
 });
