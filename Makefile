@@ -6,6 +6,8 @@
 #   make web        # build the client and its page into build/ (needs Node)
 #   make api        # build the control plane (needs Go)
 #   make demo       # run everything locally: emulator, api, and the page on 127.0.0.1:8081 (Linux)
+#   make site       # the page and client for Static Web Apps, in build/site (use with release: `make release site`)
+#   make api-package # the control plane for Azure Functions, build/api.zip
 #   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x, TARGET=wasm32 for the client's)
 #   make clean      # remove our build outputs
 #   make distclean  # also remove downloaded deps and the libghostty-vt build
@@ -53,6 +55,18 @@ api:
 	mkdir -p build
 	cd api && CGO_ENABLED=0 go build -o ../build/teapartty-api .
 
+# What gets deployed (see infra/README.md): the page and client for the Static Web App, and the Function App's zip
+# (the Linux binary plus functions/, which tells the Functions host to run it as a custom handler).
+site: web
+	rm -rf build/site && mkdir -p build/site
+	cp web/index.html web/style.css web/staticwebapp.config.json build/web/shell.js build/teapartty.wasm build/site/
+
+api-package:
+	rm -rf build/api-package build/api.zip && mkdir -p build/api-package
+	cd api && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../build/api-package/teapartty-api .
+	cp -r api/functions/. build/api-package/
+	cd build/api-package && zip -qr ../api.zip .
+
 web: client web/node_modules
 	cd web && npx tsc -p tsconfig.json
 
@@ -73,10 +87,10 @@ $(LIBGHOSTTY_WASM):
 	scripts/build-libghostty.sh wasm32
 
 clean:
-	rm -rf build/teaparttyd build/teapartty-api build/teapartty.wasm build/*.o build/web
+	rm -rf build/teaparttyd build/teapartty-api build/teapartty.wasm build/*.o build/web build/site build/api-package build/api.zip
 
 # Also removes the libghostty-vt download and build.
 distclean:
 	rm -rf build
 
-.PHONY: all dev debug release daemon client api web demo test libghostty clean distclean
+.PHONY: all dev debug release daemon client api web site api-package demo test libghostty clean distclean

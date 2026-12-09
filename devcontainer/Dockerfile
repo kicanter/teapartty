@@ -7,7 +7,7 @@ ARG CURL="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-l
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils \
+        bash ca-certificates chromium clang curl fonts-dejavu-core git libcurl4-openssl-dev lld make vim xz-utils zip \
     && rm -rf /var/lib/apt/lists/*
 
 # Odin (same build as dev-2026-11 nightly)
