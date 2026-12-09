@@ -1,15 +1,16 @@
-#   make            # optimized build (both packages)
+#   make            # optimized build (daemon, client, and api)
 #   make dev        # unoptimized build (-vet -warnings-as-errors)
 #   make debug      # debug build (-debug, and on Linux the daemon also gets -sanitize:address)
 #   make release    # same as `make`
 #   make test       # run tests
 #   make web        # build the client and its page into build/ (needs Node)
-#   make demo       # run a local session: emulator, daemon, and the page on 127.0.0.1:8081 (Linux)
+#   make api        # build the control plane (needs Go)
+#   make demo       # run everything locally: emulator, api, and the page on 127.0.0.1:8081 (Linux)
 #   make libghostty # build libghostty-vt into build/libghostty (needs Zig 0.17.x, TARGET=wasm32 for the client's)
 #   make clean      # remove our build outputs
 #   make distclean  # also remove downloaded deps and the libghostty-vt build
 #
-# Build a single package with PKG=daemon or PKG=client, e.g. `make dev PKG=daemon`.
+# Build a single package with PKG=daemon, PKG=client, or PKG=api, e.g. `make dev PKG=daemon`.
 # Append extra odin flags with FLAGS, e.g. `make dev FLAGS=-show-timings`.
 
 COMMON := -collection:src=src -collection:bindings=bindings
@@ -20,7 +21,7 @@ LIBGHOSTTY_FLAGS := -collection:libghostty=$(dir $(LIBGHOSTTY)) "-define:GHOSTTY
 # The client's wasm libghostty lib.
 LIBGHOSTTY_WASM := build/libghostty/wasm32/lib/libghostty-vt.o
 LIBGHOSTTY_WASM_FLAGS := -collection:libghostty=$(dir $(LIBGHOSTTY_WASM)) "-define:GHOSTTY_VT_LIB='libghostty:libghostty-vt.o'"
-PKGS   := $(or $(PKG),daemon client)
+PKGS   := $(or $(PKG),daemon client api)
 
 # Per-mode flags
 MODE_FLAGS := -vet -warnings-as-errors
@@ -47,6 +48,11 @@ test: $(LIBGHOSTTY)
 	odin test src/libteapartty -vet -warnings-as-errors $(COMMON) $(FLAGS)
 	odin test src/daemon -vet -warnings-as-errors $(COMMON) $(LIBGHOSTTY_FLAGS) $(FLAGS)
 
+# The control plane, as a static Linux binary (it's also what api/deploy.sh ships to Azure Functions).
+api:
+	mkdir -p build
+	cd api && CGO_ENABLED=0 go build -o ../build/teapartty-api .
+
 web: client web/node_modules
 	cd web && npx tsc -p tsconfig.json
 
@@ -54,7 +60,7 @@ web/node_modules: web/package-lock.json
 	cd web && npm ci --silent
 	touch $@
 
-demo: daemon web
+demo: daemon api web
 	scripts/demo.sh
 
 libghostty:
@@ -67,10 +73,10 @@ $(LIBGHOSTTY_WASM):
 	scripts/build-libghostty.sh wasm32
 
 clean:
-	rm -rf build/teaparttyd build/teapartty.wasm build/*.o build/web
+	rm -rf build/teaparttyd build/teapartty-api build/teapartty.wasm build/*.o build/web
 
 # Also removes the libghostty-vt download and build.
 distclean:
 	rm -rf build
 
-.PHONY: all dev debug release daemon client web demo test libghostty clean distclean
+.PHONY: all dev debug release daemon client api web demo test libghostty clean distclean

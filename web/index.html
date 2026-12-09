@@ -4,23 +4,52 @@
     <meta charset="utf-8">
     <title>teapartty</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css">
-    <script type="module" src="shell.js"></script>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/shell.js"></script>
 </head>
 <body>
-    <header>
-        <span id="status">Connecting...</span>
-        <span id="host-controls" hidden>
-            <input id="give-user" placeholder="user id" aria-label="Give control to user">
-            <button id="give">Give control</button>
-            <button id="reclaim">Reclaim</button>
-        </span>
-    </header>
-    <div id="notice" role="status" hidden></div>
-    <main id="screen" tabindex="0">
-        <div id="terminal"></div>
-        <div id="cursor" hidden></div>
-        <span id="probe" aria-hidden="true">MMMMMMMMMM</span>
-    </main>
+    <section id="signin" class="panel" hidden>
+        <h1>teapartty</h1>
+        <p>A shared terminal in your browser.</p>
+        <a id="signin-microsoft" class="button" href="/.auth/login/aad">Sign in with Microsoft</a>
+        <a id="signin-github" class="button" href="/.auth/login/github">Sign in with GitHub</a>
+    </section>
+
+    <section id="lobby" class="panel" hidden>
+        <h1>teapartty</h1>
+        <p>Signed in as <span id="lobby-name"></span>. <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a></p>
+        <form id="create">
+            <input id="title" maxlength="100" placeholder="Title (optional)" aria-label="Session title">
+            <button>New session</button>
+        </form>
+        <p id="lobby-error" class="error" hidden></p>
+    </section>
+
+    <section id="message" class="panel" hidden>
+        <h1>teapartty</h1>
+        <p id="message-text"></p>
+        <a class="button" href="/">New session</a>
+    </section>
+
+    <div id="session" hidden>
+        <header>
+            <span id="title-text"></span>
+            <span id="status">Connecting...</span>
+            <span class="spacer"></span>
+            <span id="host-controls" hidden>
+                <select id="give-user" aria-label="Give control to"></select>
+                <button id="give">Give control</button>
+                <button id="reclaim">Reclaim</button>
+                <button id="end">End session</button>
+            </span>
+            <button id="copy-link">Copy link</button>
+        </header>
+        <div id="notice" role="status" hidden></div>
+        <main id="screen" tabindex="0">
+            <div id="terminal"></div>
+            <div id="cursor" hidden></div>
+            <span id="probe" aria-hidden="true">MMMMMMMMMM</span>
+        </main>
+    </div>
 </body>
 </html>

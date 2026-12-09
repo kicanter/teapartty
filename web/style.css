@@ -12,9 +12,63 @@ html, body {
     font: 14px/var(--line-height) system-ui, sans-serif;
 }
 
-body {
+[hidden] {
+    display: none !important;
+}
+
+#session {
     display: flex;
     flex-direction: column;
+    height: 100%;
+}
+
+.panel {
+    max-width: 28em;
+    margin: 6em auto;
+    padding: 0 1em;
+    font-size: 16px;
+}
+
+.panel h1 {
+    font-weight: 600;
+}
+
+.button, button {
+    display: inline-block;
+    margin: 0.2em 0.4em 0.2em 0;
+    padding: 0.35em 0.8em;
+    border: 1px solid #4a4e55;
+    border-radius: 4px;
+    background: #282a2e;
+    color: var(--foreground);
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+input, select {
+    padding: 0.3em 0.5em;
+    border: 1px solid #4a4e55;
+    border-radius: 4px;
+    background: #282a2e;
+    color: var(--foreground);
+    font: inherit;
+}
+
+a {
+    color: #81a2be;
+}
+
+.error {
+    color: #cc6666;
+}
+
+.spacer {
+    flex: 1;
+}
+
+#title-text {
+    font-weight: 600;
 }
 
 header {
@@ -23,10 +77,6 @@ header {
     align-items: center;
     padding: 0.4em 0.8em;
     border-bottom: 1px solid #373b41;
-}
-
-#host-controls[hidden] {
-    display: none;
 }
 
 #notice {
@@ -41,7 +91,7 @@ header {
     outline: none;
 }
 
-/* The formatter's HTML sets monospace and pre; these keep every row the same height so the cursor lines up. */
+/* The formatter's HTML sets monospace and pre. These keep every row the same height so the cursor lines up. */
 #terminal, #probe {
     font: 14px/var(--line-height) ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
 }

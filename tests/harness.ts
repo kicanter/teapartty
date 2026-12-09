@@ -11,7 +11,9 @@ import { WebSocket } from "ws";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const DAEMON = `${ROOT}build/teaparttyd`;
+const API = `${ROOT}build/teapartty-api`;
 const EMULATOR = `${ROOT}webpubsub-emulator/hub.ts`;
+const WEB_SERVER = `${ROOT}web/serve.ts`;
 
 // Message types, from src/libteapartty/lib.odin.
 export const Type = {
@@ -57,9 +59,11 @@ export function freePort(): number {
     return nextPort++;
 }
 
-export async function startEmulator(port: number): Promise<ChildProcess> {
+// With an event handler URL (the API's events endpoint), the emulator posts connected and disconnected events there
+// like Web PubSub does, instead of sending user-left itself.
+export async function startEmulator(port: number, eventHandlerURL?: string): Promise<ChildProcess> {
     const emulator = track(spawn(process.execPath, [EMULATOR], {
-        env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+        env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), ...(eventHandlerURL ? { EVENT_HANDLER_URL: eventHandlerURL } : {}) },
         stdio: ["ignore", "pipe", "inherit"],
     }));
     await new Promise<void>((resolve, reject) => {
@@ -94,6 +98,38 @@ export async function startDaemon(port: number, session: string, host: string, e
     child.stderr!.on("data", chunk => { log += chunk; });
     await until(() => log.includes("shell pid"), 10000, () => `daemon didn't start:\n${log}`);
     return { process: child, log: () => log };
+}
+
+// The full local stack the page uses: emulator, control plane in local mode (it starts a daemon per session, with
+// the tests' shell settings), and the page server in front of it.
+export type Stack = { webURL: string; apiLog: () => string };
+
+export async function startStack(): Promise<Stack> {
+    const emulatorPort = freePort();
+    const apiPort = freePort();
+    const webPort = freePort();
+    await startEmulator(emulatorPort, `http://127.0.0.1:${apiPort}/api/v1/events/{event}`);
+
+    const api = track(spawn(API, [], {
+        env: {
+            ...process.env, ...SHELL_ENV, TEAPARTTY_MODE: "local", API_PORT: String(apiPort),
+            EMULATOR_URL: `http://127.0.0.1:${emulatorPort}`, DAEMON,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+    }));
+    let apiLog = "";
+    api.stdout!.on("data", chunk => { apiLog += chunk; });
+    api.stderr!.on("data", chunk => { apiLog += chunk; });
+    await until(() => apiLog.includes("listening"), 10000, () => `API didn't start:\n${apiLog}`);
+
+    const web = track(spawn(process.execPath, [WEB_SERVER], {
+        env: { ...process.env, HOST: "127.0.0.1", WEB_PORT: String(webPort), API_URL: `http://127.0.0.1:${apiPort}` },
+        stdio: ["ignore", "pipe", "inherit"],
+    }));
+    let webLog = "";
+    web.stdout!.on("data", chunk => { webLog += chunk; });
+    await until(() => webLog.includes("serving"), 5000, () => "web server didn't start");
+    return { webURL: `http://127.0.0.1:${webPort}`, apiLog: () => apiLog };
 }
 
 export async function until(condition: () => boolean, timeoutMs: number, describe: () => string) {
