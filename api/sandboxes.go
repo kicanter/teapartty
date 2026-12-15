@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,17 +40,28 @@ type localSandboxes struct {
 }
 
 type localSandbox struct {
-	command  *exec.Cmd
-	created  time.Time
-	finished bool
+	command   *exec.Cmd
+	directory string // the session's scratch directory, where the shell starts and uploads go
+	created   time.Time
+	finished  bool
 }
 
 func newLocalSandboxes(daemon string) *localSandboxes {
+	// Absolute, since each daemon starts in its own directory.
+	if absolute, err := filepath.Abs(daemon); err == nil {
+		daemon = absolute
+	}
 	return &localSandboxes{daemon: daemon, run: map[string]*localSandbox{}}
 }
 
 func (l *localSandboxes) start(ctx context.Context, config sandboxConfig) error {
+	// Each session starts in its own scratch directory, so its shell and uploaded files don't land in yours.
+	directory, err := os.MkdirTemp("", "teapartty-session-"+config.sessionID+"-")
+	if err != nil {
+		return err
+	}
 	command := exec.Command(l.daemon)
+	command.Dir = directory
 	// The daemon's own settings, plus our environment (PATH, HOME, the shell's config) for the shell it starts.
 	command.Env = append(os.Environ(),
 		"WEBPUBSUB_URL="+config.webPubSubURL, "SESSION_ID="+config.sessionID, "HOST_USER_ID="+config.hostUserID)
@@ -57,9 +69,10 @@ func (l *localSandboxes) start(ctx context.Context, config sandboxConfig) error 
 	command.Stderr = command.Stdout
 	command.SysProcAttr = daemonProcessAttributes()
 	if err := command.Start(); err != nil {
+		os.RemoveAll(directory)
 		return err
 	}
-	sandbox := &localSandbox{command: command, created: time.Now()}
+	sandbox := &localSandbox{command: command, directory: directory, created: time.Now()}
 	l.mutex.Lock()
 	l.run[config.sessionID] = sandbox
 	l.mutex.Unlock()
@@ -78,10 +91,14 @@ func (l *localSandboxes) stop(ctx context.Context, sessionID string) error {
 	sandbox, exists := l.run[sessionID]
 	delete(l.run, sessionID)
 	l.mutex.Unlock()
+	if !exists {
+		return nil
+	}
 	// The daemon exiting closes its PTY, which hangs up the shell.
-	if exists && !sandbox.finished {
+	if !sandbox.finished {
 		sandbox.command.Process.Signal(syscall.SIGTERM)
 	}
+	os.RemoveAll(sandbox.directory)
 	return nil
 }
 
