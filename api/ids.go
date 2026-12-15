@@ -75,3 +75,6 @@ func parseScopedID(text string) (scopedID, error) {
 // Group names, from src/libteapartty/lib.odin.
 func inGroup(sessionID string) string  { return "s:" + sessionID + ":in" }
 func outGroup(sessionID string) string { return "s:" + sessionID + ":out" }
+
+// Users share their pointers here, with each other and without the daemon.
+func pointersGroup(sessionID string) string { return "s:" + sessionID + ":pointers" }

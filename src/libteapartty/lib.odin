@@ -143,18 +143,21 @@ Control_State :: struct {
     reason:     Control_Reason,
 }
 
-// Represenation of any user.
+// A member of the session, as Presence lists them.
 User :: struct {
-    user_id: string `json:"userId"`,
-    name:    string,
-    color:   string,
-    online:  bool,
+    user_id:     string `json:"userId"`, // session-scoped
+    name:        string,
+    online:      bool,
+    hand_raised: bool `json:"handRaised"`,
 }
 
-// List of users in session.
+// Everyone in the session. Sent by the control plane (as a server message, not from the daemon) whenever someone
+// joins, connects, leaves, or raises or lowers their hand.
+// - `host_away_ends_at` is set while the host is away: when the session ends unless they come back
 Presence :: struct {
-    using _: Out_Header,
-    users:   []User,
+    using _:           Out_Header,
+    users:             []User,
+    host_away_ends_at: string `json:"hostAwayEndsAt,omitempty"`,
 }
 
 // Type of rejection in `Reject`.

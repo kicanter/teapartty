@@ -48,8 +48,17 @@ func (s *session) invites(caller principal) bool {
 	return false
 }
 
+func (s *session) removed(caller principal) bool {
+	return containsInvite(s.Removed, invite{Provider: caller.user.provider, Name: strings.ToLower(caller.name)})
+}
+
+// An explicit invite lets anyone in, even someone removed. Otherwise removed people stay out, and everyone else needs to
+// be a member already or have link sharing.
 func (s *session) mayJoin(caller principal) bool {
-	return s.member(caller.user) != nil || s.LinkSharing || s.invites(caller)
+	if s.invites(caller) {
+		return true
+	}
+	return !s.removed(caller) && (s.member(caller.user) != nil || s.LinkSharing)
 }
 
 // PUT /api/v1/sessions/{id}/access {"linkSharing": bool, "invited": [{"provider": "github", "name": "harry"}]}, host

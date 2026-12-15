@@ -178,7 +178,9 @@ func (s *server) event(writer http.ResponseWriter, request *http.Request) {
 }
 
 func (s *server) connected(ctx context.Context, who scopedID, connection string) error {
-	_, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
+	changed := false
+	updated, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
+		changed = false
 		if stored.Status == statusEnded {
 			return false
 		}
@@ -198,8 +200,12 @@ func (s *server) connected(ctx context.Context, who scopedID, connection string)
 		if stored.HostUserID == who.user.String() {
 			stored.HostAwaySince = nil
 		}
+		changed = true
 		return true
 	})
+	if err == nil && changed {
+		s.pushPresence(ctx, updated)
+	}
 	return err
 }
 
@@ -210,7 +216,7 @@ func (s *server) disconnected(ctx context.Context, who scopedID, connection stri
 		return s.endSession(ctx, who.sessionID)
 	}
 	left := false
-	if _, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
+	updated, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
 		member := stored.member(who.user)
 		left = false
 		if member == nil || !slices.Contains(member.Connections, connection) {
@@ -229,9 +235,11 @@ func (s *server) disconnected(ctx context.Context, who scopedID, connection stri
 			slog.Info("host away", "session", who.sessionID)
 		}
 		return true
-	}); err != nil || !left {
+	})
+	if err != nil || !left {
 		return err
 	}
+	s.pushPresence(ctx, updated)
 	// The daemon takes control back if this user had it. It trusts User_Left only from the server.
 	return s.realtime.sendToGroup(ctx, inGroup(who.sessionID), map[string]any{
 		"version": protocolVersion, "type": typeUserLeft, "userId": who.user.scoped(who.sessionID),

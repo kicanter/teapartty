@@ -17,6 +17,8 @@ import (
 //	DELETE /api/v1/sessions/{id}        end a session, host only
 //	POST   /api/v1/sessions/{id}/join   become a member (if invited, or link sharing is on) and get a connection URL
 //	PUT    /api/v1/sessions/{id}/access who may join (invites, link sharing), host only (see access.go)
+//	POST   /api/v1/sessions/{id}/hand   raise or lower your hand (see people.go)
+//	POST   /api/v1/sessions/{id}/remove remove a member, host only
 //	POST   /api/v1/events/{event}       Web PubSub's connected and disconnected events (see events.go)
 type server struct {
 	store           store
@@ -46,6 +48,8 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.signedIn(s.deleteSession))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/join", s.signedIn(s.joinSession))
 	mux.HandleFunc("PUT /api/v1/sessions/{id}/access", s.signedIn(s.setAccess))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/hand", s.signedIn(s.raiseHand))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/remove", s.signedIn(s.removeMember))
 	mux.HandleFunc("OPTIONS /api/v1/events/{event}", s.eventsOptions)
 	mux.HandleFunc("POST /api/v1/events/{event}", s.event)
 	// The Functions host invokes the cleanup timer as a POST to the function's name.
@@ -92,9 +96,10 @@ type sessionView struct {
 }
 
 type memberView struct {
-	UserID string `json:"userId"`
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
+	UserID     string `json:"userId"`
+	Name       string `json:"name"`
+	Online     bool   `json:"online"`
+	HandRaised bool   `json:"handRaised"`
 }
 
 func view(s *session, caller principal, now time.Time) sessionView {
@@ -102,7 +107,7 @@ func view(s *session, caller principal, now time.Time) sessionView {
 	result := sessionView{ID: s.ID, Title: s.Title, Status: s.Status, HostUserID: host.scoped(s.ID), You: caller.user.scoped(s.ID)}
 	for _, m := range s.Members {
 		user, _ := parseUserID(m.UserID)
-		result.Members = append(result.Members, memberView{UserID: user.scoped(s.ID), Name: m.Name, Online: m.Online})
+		result.Members = append(result.Members, memberView{UserID: user.scoped(s.ID), Name: m.Name, Online: m.Online, HandRaised: m.HandRaised})
 	}
 	if s.HostAwaySince != nil {
 		ends := s.HostAwaySince.Add(hostAwayGrace)
@@ -226,6 +231,7 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 		s.fail(writer, "joining a session", err)
 		return
 	}
+	s.pushPresence(ctx, current)
 	connectionURL, err := s.realtime.clientURL(ctx, caller.user.scoped(current.ID), userRoles(current.ID), userTokenLifetime)
 	if err != nil {
 		s.fail(writer, "minting a connection URL", err)

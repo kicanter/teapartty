@@ -22,6 +22,8 @@ type session struct {
 	LinkSharing bool     `json:"linkSharing"`
 	// When the host's last connection closed. The session ends if they're away for hostAwayGrace.
 	HostAwaySince *time.Time `json:"hostAwaySince,omitempty"`
+	// Members the host removed. They can't rejoin, even with link sharing, unless the host invites them again.
+	Removed []invite `json:"removed,omitempty"`
 }
 
 type member struct {
@@ -31,6 +33,7 @@ type member struct {
 	JoinedAt time.Time `json:"joinedAt"`
 	// Their open Web PubSub connections (one per tab), so closing one tab of several doesn't count as leaving.
 	Connections []string `json:"connections,omitempty"`
+	HandRaised  bool     `json:"handRaised"` // asking the host for control
 }
 
 const (
@@ -104,6 +107,7 @@ func clone(s *session) *session {
 		copied.Members[i].Connections = slices.Clone(s.Members[i].Connections)
 	}
 	copied.Invited = slices.Clone(s.Invited)
+	copied.Removed = slices.Clone(s.Removed)
 	if s.HostAwaySince != nil {
 		since := *s.HostAwaySince
 		copied.HostAwaySince = &since

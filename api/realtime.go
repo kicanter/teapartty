@@ -21,11 +21,17 @@ import (
 type realtime interface {
 	clientURL(ctx context.Context, userID string, roles []string, lifetime time.Duration) (string, error)
 	sendToGroup(ctx context.Context, group string, message any) error
+	// Closes every connection of the user, e.g. when the host removes them.
+	closeUserConnections(ctx context.Context, userID string) error
 }
 
-// Roles for a user in a session: read the daemon's output, send to the daemon.
+// Roles for a user in a session: read the daemon's output, send to the daemon, and share their pointer with the other
+// users (the pointers group bypasses the daemon).
 func userRoles(sessionID string) []string {
-	return []string{"webpubsub.joinLeaveGroup." + outGroup(sessionID), "webpubsub.sendToGroup." + inGroup(sessionID)}
+	return []string{
+		"webpubsub.joinLeaveGroup." + outGroup(sessionID), "webpubsub.sendToGroup." + inGroup(sessionID),
+		"webpubsub.joinLeaveGroup." + pointersGroup(sessionID), "webpubsub.sendToGroup." + pointersGroup(sessionID),
+	}
 }
 
 // Roles for a session's daemon: read the users' input, send output.
@@ -85,6 +91,12 @@ func (w *webPubSub) clientURL(ctx context.Context, userID string, roles []string
 	return websocket + "/client/hubs/" + url.PathEscape(w.hub) + "?access_token=" + url.QueryEscape(generated.Token), nil
 }
 
+func (w *webPubSub) closeUserConnections(ctx context.Context, userID string) error {
+	path := "/api/hubs/" + url.PathEscape(w.hub) + "/users/" + url.PathEscape(userID) + "/:closeConnections"
+	_, err := w.call(ctx, http.MethodPost, path, url.Values{"reason": {"removed by the host"}}, nil)
+	return err
+}
+
 func (w *webPubSub) sendToGroup(ctx context.Context, group string, message any) error {
 	body, err := json.Marshal(message)
 	if err != nil {
@@ -107,13 +119,12 @@ func (e *emulator) clientURL(ctx context.Context, userID string, roles []string,
 	return "ws://" + strings.TrimPrefix(e.base, "http://") + "/client/hubs/" + url.PathEscape(e.hub) + "?" + query.Encode(), nil
 }
 
-func (e *emulator) sendToGroup(ctx context.Context, group string, message any) error {
-	body, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	target := e.base + "/api/hubs/" + url.PathEscape(e.hub) + "/groups/" + url.PathEscape(group) + "/:send"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+func (e *emulator) closeUserConnections(ctx context.Context, userID string) error {
+	return e.post(ctx, "/api/hubs/"+url.PathEscape(e.hub)+"/users/"+url.PathEscape(userID)+"/:closeConnections", nil)
+}
+
+func (e *emulator) post(ctx context.Context, path string, body []byte) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, e.base+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -124,7 +135,15 @@ func (e *emulator) sendToGroup(ctx context.Context, group string, message any) e
 	}
 	response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return fmt.Errorf("emulator send to %s: %s", group, response.Status)
+		return fmt.Errorf("emulator %s: %s", path, response.Status)
 	}
 	return nil
+}
+
+func (e *emulator) sendToGroup(ctx context.Context, group string, message any) error {
+	body, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	return e.post(ctx, "/api/hubs/"+url.PathEscape(e.hub)+"/groups/"+url.PathEscape(group)+"/:send", body)
 }

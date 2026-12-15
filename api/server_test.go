@@ -25,12 +25,33 @@ type sentMessage struct {
 }
 
 type fakeRealtime struct {
-	mutex sync.Mutex
-	sent  []sentMessage
+	mutex  sync.Mutex
+	sent   []sentMessage
+	closed []string
+}
+
+// Messages sent to a group, ignoring presence pushes.
+func (f *fakeRealtime) sentTo(group string, messageType float64) []sentMessage {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	var matching []sentMessage
+	for _, sent := range f.sent {
+		if sent.group == group && sent.message["type"] == messageType {
+			matching = append(matching, sent)
+		}
+	}
+	return matching
 }
 
 func (f *fakeRealtime) clientURL(ctx context.Context, userID string, roles []string, lifetime time.Duration) (string, error) {
 	return "wss://example/client?user=" + userID + "&roles=" + strings.Join(roles, ","), nil
+}
+
+func (f *fakeRealtime) closeUserConnections(ctx context.Context, userID string) error {
+	f.mutex.Lock()
+	f.closed = append(f.closed, userID)
+	f.mutex.Unlock()
+	return nil
 }
 
 func (f *fakeRealtime) sendToGroup(ctx context.Context, group string, message any) error {
@@ -105,7 +126,7 @@ func (api *testAPI) call(method, path, user string, body string) (int, map[strin
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	if user != "" {
 		provider, id, _ := strings.Cut(user, "/")
-		request.Header.Set("x-ms-client-principal", principalHeader(provider, id, id+" name"))
+		request.Header.Set("x-ms-client-principal", principalHeader(provider, id, id+"-name"))
 	}
 	recorder := httptest.NewRecorder()
 	api.handler.ServeHTTP(recorder, request)
@@ -193,8 +214,7 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("after connected: %v", current)
 	}
 	api.event("disconnected", id+"/aad/222", nil)
-	if len(api.realtime.sent) != 1 || api.realtime.sent[0].group != "s:"+id+":in" ||
-		api.realtime.sent[0].message["type"] != float64(typeUserLeft) || api.realtime.sent[0].message["userId"] != id+"/aad/222" {
+	if left := api.realtime.sentTo("s:"+id+":in", typeUserLeft); len(left) != 1 || left[0].message["userId"] != id+"/aad/222" {
 		t.Fatalf("user left message %+v", api.realtime.sent)
 	}
 
@@ -348,7 +368,7 @@ func TestInvitesAndLinkSharing(t *testing.T) {
 	access := "/api/v1/sessions/" + id + "/access"
 	join := "/api/v1/sessions/" + id + "/join"
 
-	// The test principal's name is "<id> name", so invite by that.
+	// The test principal's name is "<id>-name".
 	if status, _ := api.call("PUT", access, "github/2", `{"invited":[{"provider":"github","name":"x"}]}`); status != http.StatusForbidden {
 		t.Fatalf("non-host changing access: %d", status)
 	}
@@ -412,12 +432,12 @@ func TestTabsAndHostAway(t *testing.T) {
 	api.connectionEvent("connected", guest, "tab-1", nil)
 	api.connectionEvent("connected", guest, "tab-2", nil)
 	api.connectionEvent("disconnected", guest, "tab-1", nil)
-	if len(api.realtime.sent) != 0 {
-		t.Fatalf("closing one of two tabs sent %v", api.realtime.sent)
+	if left := api.realtime.sentTo("s:"+id+":in", typeUserLeft); len(left) != 0 {
+		t.Fatalf("closing one of two tabs sent %v", left)
 	}
 	api.connectionEvent("disconnected", guest, "tab-2", nil)
-	if len(api.realtime.sent) != 1 {
-		t.Fatalf("closing the last tab sent %v", api.realtime.sent)
+	if left := api.realtime.sentTo("s:"+id+":in", typeUserLeft); len(left) != 1 {
+		t.Fatalf("closing the last tab sent %v", left)
 	}
 
 	// The host leaving starts the grace period, and coming back ends it.
@@ -445,5 +465,63 @@ func TestTabsAndHostAway(t *testing.T) {
 	api.server.cleanup(context.Background())
 	if s, _ := api.store.read(context.Background(), id); s.Status != statusEnded {
 		t.Fatalf("host away too long but status %s", s.Status)
+	}
+}
+
+func TestPresenceHandsAndRemoval(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	_, created := api.call("POST", "/api/v1/sessions", "github/1", "")
+	id := created["id"].(string)
+	api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/1", `{"linkSharing":true}`)
+	api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", "")
+	out := "s:" + id + ":out"
+
+	// Joining and connecting push the member list to the session.
+	api.connectionEvent("connected", id+"/github/2", "tab", nil)
+	pushes := api.realtime.sentTo(out, typePresence)
+	if len(pushes) < 2 {
+		t.Fatalf("presence pushes: %v", pushes)
+	}
+	last := pushes[len(pushes)-1].message["users"].([]any)
+	if len(last) != 2 || !last[1].(map[string]any)["online"].(bool) {
+		t.Fatalf("presence after connecting: %v", last)
+	}
+
+	// Raising a hand shows up in the next push. Non-members can't.
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/hand", "github/2", `{"raised":true}`); status != http.StatusNoContent {
+		t.Fatalf("raise hand: %d", status)
+	}
+	pushes = api.realtime.sentTo(out, typePresence)
+	if !pushes[len(pushes)-1].message["users"].([]any)[1].(map[string]any)["handRaised"].(bool) {
+		t.Fatalf("hand not raised in presence")
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/hand", "github/9", `{"raised":true}`); status != http.StatusForbidden {
+		t.Fatalf("non-member hand: %d", status)
+	}
+
+	// Only the host removes, and not themselves. The removed member is disconnected and can't rejoin through link
+	// sharing, but an explicit invite lets them back in.
+	remove := `{"userId":"` + id + `/github/2"}`
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/remove", "github/2", remove); status != http.StatusForbidden {
+		t.Fatalf("non-host remove: %d", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/remove", "github/1", `{"userId":"`+id+`/github/1"}`); status != http.StatusBadRequest {
+		t.Fatalf("host removing themselves: %d", status)
+	}
+	if status, body := api.call("POST", "/api/v1/sessions/"+id+"/remove", "github/1", remove); status != http.StatusOK || len(body["members"].([]any)) != 1 {
+		t.Fatalf("remove: %d %v", status, body)
+	}
+	if len(api.realtime.closed) != 1 || api.realtime.closed[0] != id+"/github/2" {
+		t.Fatalf("connections not closed: %v", api.realtime.closed)
+	}
+	if left := api.realtime.sentTo("s:"+id+":in", typeUserLeft); len(left) != 1 || left[0].message["userId"] != id+"/github/2" {
+		t.Fatalf("daemon not told the removed member left: %v", left)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", ""); status != http.StatusForbidden {
+		t.Fatalf("removed member rejoining with link sharing: %d", status)
+	}
+	api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/1", `{"linkSharing":true,"invited":[{"provider":"github","name":"2-name"}]}`)
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", ""); status != http.StatusOK {
+		t.Fatalf("re-invited member: %d", status)
 	}
 }
