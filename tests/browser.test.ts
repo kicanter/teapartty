@@ -326,3 +326,19 @@ test("everyone sees each other's pointers in their colors, and a narrow guest's 
     assert.ok(fit.zoom < 1 && fit.fits, `Harry's view: ${JSON.stringify(fit)}`);
     assert.equal(await kieran.$eval("#grid", grid => (grid as HTMLElement).style.zoom), "1");
 });
+
+test("keys are encoded for the terminal's current modes (application cursor keys)", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran");
+    // Normal mode: the up arrow is ESC [ A.
+    await typeLine(kieran, `echo ready-$((1+1)); read -rsn3 key; printf 'normal=%q\\n' "$key"`);
+    await waitForScreen(kieran, "ready-2");
+    await kieran.keyboard.press("ArrowUp");
+    await waitForScreen(kieran, "normal=$'\\E[A'");
+    // After DECCKM (ESC [ ? 1 h) the up arrow is ESC O A, which only a mode-aware encoder sends.
+    // Wait until that output reaches this window's terminal, whose modes the encoder follows.
+    await typeLine(kieran, `printf '\\033[?1h'; echo mode-set-$((1+1)); read -rsn3 key; printf 'application=%q\\n' "$key"`);
+    await waitForScreen(kieran, "mode-set-2");
+    await kieran.keyboard.press("ArrowUp");
+    await waitForScreen(kieran, "application=$'\\EOA'");
+});

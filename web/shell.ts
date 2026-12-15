@@ -13,6 +13,7 @@ type Exports = {
     client_init(length: number, isHost: number): void;
     client_message(length: number): void;
     client_input(length: number): void;
+    client_key(key: number, mods: number, length: number, unshifted: number, action: number): number;
     client_resize(cols: number, rows: number): void;
     client_control(op: number, length: number): void;
     client_retry(): void;
@@ -290,6 +291,51 @@ const NAMED_KEYS: Record<string, string> = {
     F8: "\x1b[19~", F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~",
 };
 
+// libghostty's key numbers (GhosttyKey), which follow the W3C KeyboardEvent.code names: the index in this list.
+const KEY_CODES = [
+    "Unidentified", "Backquote", "Backslash", "BracketLeft", "BracketRight", "Comma",
+    ...Array.from({ length: 10 }, (_, i) => `Digit${i}`),
+    "Equal", "IntlBackslash", "IntlRo", "IntlYen",
+    ...Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`),
+    "Minus", "Period", "Quote", "Semicolon", "Slash", "AltLeft", "AltRight", "Backspace", "CapsLock", "ContextMenu",
+    "ControlLeft", "ControlRight", "Enter", "MetaLeft", "MetaRight", "ShiftLeft", "ShiftRight", "Space", "Tab",
+    "Convert", "KanaMode", "NonConvert", "Delete", "End", "Help", "Home", "Insert", "PageDown", "PageUp",
+    "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp", "NumLock",
+    ...Array.from({ length: 10 }, (_, i) => `Numpad${i}`),
+    "NumpadAdd", "NumpadBackspace", "NumpadClear", "NumpadClearEntry", "NumpadComma", "NumpadDecimal", "NumpadDivide",
+    "NumpadEnter", "NumpadEqual", "NumpadMemoryAdd", "NumpadMemoryClear", "NumpadMemoryRecall", "NumpadMemoryStore",
+    "NumpadMemorySubtract", "NumpadMultiply", "NumpadParenLeft", "NumpadParenRight", "NumpadSubtract",
+    "NumpadSeparator", "NumpadUp", "NumpadDown", "NumpadRight", "NumpadLeft", "NumpadBegin", "NumpadHome",
+    "NumpadEnd", "NumpadInsert", "NumpadDelete", "NumpadPageUp", "NumpadPageDown", "Escape",
+    ...Array.from({ length: 25 }, (_, i) => `F${i + 1}`),
+    "Fn", "FnLock", "PrintScreen", "ScrollLock", "Pause",
+];
+const KEY_NUMBERS = new Map(KEY_CODES.map((code, index) => [code, index]));
+
+// What the key types without shift on a US layout, for the encoder's Kitty and modifyOtherKeys encodings.
+const UNSHIFTED: Record<string, string> = {
+    Backquote: "`", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Comma: ",", Equal: "=", Minus: "-",
+    Period: ".", Quote: "'", Semicolon: ";", Slash: "/", Space: " ",
+};
+function unshiftedOf(code: string): number {
+    if (/^Key[A-Z]$/.test(code)) return code.charCodeAt(3) + 32;
+    if (/^Digit[0-9]$/.test(code)) return code.charCodeAt(5);
+    return UNSHIFTED[code]?.codePointAt(0) ?? 0;
+}
+
+// Through libghostty's key encoder, which follows the terminal's modes. Returns false to fall back to keyBytes.
+function encodeKey(event: KeyboardEvent): boolean {
+    const key = KEY_NUMBERS.get(event.code);
+    if (key === undefined || key === 0) return false;
+    const mods = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) |
+        (event.getModifierState("CapsLock") ? 16 : 0) | (event.getModifierState("NumLock") ? 32 : 0);
+    // Text only for keys that type something (one character), and not when Ctrl or Alt is held.
+    const text = [...event.key].length === 1 && !event.ctrlKey && !event.altKey ? event.key : "";
+    const length = pass(encoder.encode(text));
+    const sent = wasm.client_key(key, mods, length, unshiftedOf(event.code), event.repeat ? 2 : 1);
+    return sent >= 0;
+}
+
 // The bytes a key press sends to the terminal, or null to leave it to the browser.
 function keyBytes(event: KeyboardEvent): string | null {
     if (event.isComposing || event.metaKey) return null;
@@ -312,6 +358,12 @@ function sendInput(text: string) {
 }
 
 screen.addEventListener("keydown", event => {
+    // Leave the browser's own shortcuts (Cmd on macOS) and input methods alone.
+    if (event.isComposing || event.metaKey) return;
+    if (encodeKey(event)) {
+        event.preventDefault();
+        return;
+    }
     const bytes = keyBytes(event);
     if (bytes === null) return;
     event.preventDefault();
