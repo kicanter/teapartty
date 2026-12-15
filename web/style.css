@@ -201,6 +201,11 @@ header {
     white-space: nowrap;
 }
 
+#screen.dropping {
+    outline: 2px dashed #61afef;
+    outline-offset: -4px;
+}
+
 .disconnected #screen {
     opacity: 0.5;
 }

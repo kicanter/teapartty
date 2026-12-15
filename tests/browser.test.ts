@@ -4,7 +4,10 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import puppeteer, { type Browser, type Page, type ElementHandle } from "puppeteer-core";
 import { startStack, until, type Stack } from "./harness.ts";
 
 let browser: Browser | undefined;
@@ -341,4 +344,19 @@ test("keys are encoded for the terminal's current modes (application cursor keys
     await waitForScreen(kieran, "mode-set-2");
     await kieran.keyboard.press("ArrowUp");
     await waitForScreen(kieran, "application=$'\\EOA'");
+});
+
+test("the host uploads files into the session, and the shell sees them", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran");
+    const file = joinPath(mkdtempSync(joinPath(tmpdir(), "teapartty-seed-")), "starter.txt");
+    writeFileSync(file, "seeded-content-42\n");
+
+    await kieran.bringToFront();
+    const input = (await kieran.$("#upload-files")) as ElementHandle<HTMLInputElement>;
+    await input.uploadFile(file);
+    await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("Uploaded starter.txt"), { timeout: 10000 });
+    await typeLine(kieran, "cat starter.txt; echo done-$((5*5))");
+    await waitForScreen(kieran, "done-25");
+    assert.match(await screenText(kieran), /seeded-content-42/);
 });

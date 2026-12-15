@@ -17,8 +17,8 @@ const WEB_SERVER = `${ROOT}web/serve.ts`;
 
 // Message types, from src/libteapartty/lib.odin.
 export const Type = {
-    Input: 1, Resize: 2, Control_Request: 3, Snapshot_Request: 4, Hello: 5, User_Left: 6,
-    Output: 100, Snapshot: 101, Control_State: 102, Presence: 103, Reject: 104,
+    Input: 1, Resize: 2, Control_Request: 3, Snapshot_Request: 4, Hello: 5, User_Left: 6, Upload: 7,
+    Output: 100, Snapshot: 101, Control_State: 102, Presence: 103, Reject: 104, Upload_Result: 105,
 } as const;
 
 // Environment for the daemon's shell (zsh by default): an empty zsh config, so tests neither depend on anyone's
@@ -88,8 +88,9 @@ export function daemonUrl(port: number, session: string): string {
 export type Daemon = { process: ChildProcess; log: () => string };
 
 // Starts teaparttyd for a session and waits until it has joined its group.
-export async function startDaemon(port: number, session: string, host: string, env: Record<string, string> = {}): Promise<Daemon> {
+export async function startDaemon(port: number, session: string, host: string, env: Record<string, string> = {}, cwd?: string): Promise<Daemon> {
     const child = track(spawn(DAEMON, [], {
+        cwd,
         env: { ...process.env, ...SHELL_ENV, WEBPUBSUB_URL: daemonUrl(port, session), SESSION_ID: session, HOST_USER_ID: host, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     }));

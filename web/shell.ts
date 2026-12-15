@@ -487,6 +487,66 @@ function applyPresence(presence: { users: Member[]; hostAwayEndsAt?: string }) {
     updateMembers({ ...currentView, members: presence.users, hostAwayEndsAt: presence.hostAwayEndsAt });
 }
 
+// --- uploads (host only) ---
+
+// Files go to the daemon as Upload messages (one per file, at most 512 KB so the message stays under Web PubSub's
+// 1 MB limit) and land in the directory the shell started in. The daemon answers each with an Upload_Result.
+const UPLOAD_MAX_BYTES = 512 * 1024;
+
+async function uploadFile(path: string, file: File) {
+    if (file.size > UPLOAD_MAX_BYTES) {
+        showNotice(`${path} is too big to upload (at most 512 KB).`);
+        return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    sendToGroup(JSON.stringify({ version: 1, type: 7, path, base64: btoa(binary) }));
+}
+
+// Everything in a dropped folder, with paths relative to where it was dropped.
+async function droppedFiles(entry: FileSystemEntry, prefix = ""): Promise<{ path: string; file: File }[]> {
+    if (entry.isFile) {
+        const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
+        return [{ path: prefix + entry.name, file }];
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    const found: { path: string; file: File }[] = [];
+    for (;;) {
+        const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+        if (batch.length === 0) return found;
+        for (const child of batch) found.push(...await droppedFiles(child, `${prefix}${entry.name}/`));
+    }
+}
+
+function setUpUploads() {
+    const filesInput = element("upload-files") as HTMLInputElement;
+    const folderInput = element("upload-folder") as HTMLInputElement;
+    element("upload").addEventListener("click", event => {
+        // Shift-click picks a folder instead of files.
+        ((event as MouseEvent).shiftKey ? folderInput : filesInput).click();
+    });
+    for (const input of [filesInput, folderInput]) {
+        input.addEventListener("change", async () => {
+            for (const file of input.files ?? []) await uploadFile(file.webkitRelativePath || file.name, file);
+            input.value = "";
+        });
+    }
+    screen.addEventListener("dragover", event => {
+        event.preventDefault();
+        screen.classList.add("dropping");
+    });
+    screen.addEventListener("dragleave", () => screen.classList.remove("dropping"));
+    screen.addEventListener("drop", async event => {
+        event.preventDefault();
+        screen.classList.remove("dropping");
+        const entries = [...event.dataTransfer?.items ?? []].map(item => item.webkitGetAsEntry()).filter(entry => entry !== null);
+        for (const entry of entries) {
+            for (const { path, file } of await droppedFiles(entry)) await uploadFile(path, file);
+        }
+    });
+}
+
 // --- sharing (host only) ---
 
 let access: { linkSharing: boolean; invited: Invite[] } = { linkSharing: false, invited: [] };
@@ -539,6 +599,7 @@ function setUpHostControls() {
     if (!isHost) return;
     element("host-controls").hidden = false;
     setUpSharing();
+    setUpUploads();
     giveUser.addEventListener("focus", refreshMembers);
     element("give").addEventListener("click", () => {
         if (giveUser.value) wasm.client_control(Control_Op.Give, pass(encoder.encode(giveUser.value)));
@@ -607,6 +668,10 @@ function connect(connectionUrl: string, reconnecting: boolean) {
         }
         if (frame.type === "message" && frame.from === "group" && frame.group === OUT) {
             const data = frame.data;
+            if (data?.type === 105) {
+                if (data.userId === user) showNotice(data.error ? `Couldn't upload ${data.path}: ${data.error}.` : `Uploaded ${data.path}.`);
+                return;
+            }
             // A controller we don't know the name of yet.
             if (data?.type === 102 && !names.has(data.controller)) refreshMembers();
             wasm.client_message(pass(encoder.encode(JSON.stringify(data))));
