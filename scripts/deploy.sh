@@ -15,7 +15,7 @@ output() { terraform -chdir=infra output -raw "$1"; }
 if [[ $what == all || $what == api ]]; then
     [[ -f build/api.zip ]] || { echo "error: build/api.zip is missing, run make api-package" >&2; exit 1; }
     echo "Deploying the control plane to $(output function_app)..."
-    az functionapp deployment source config-zip \
+    az functionapp deployment source config-zip --subscription "$(output subscription_id)" \
         --resource-group "$(output resource_group)" --name "$(output function_app)" --src build/api.zip
 fi
 

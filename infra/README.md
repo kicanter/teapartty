@@ -14,6 +14,7 @@ Needs Terraform >= 1.9 and the Azure CLI.
 ```sh
 az login
 cp terraform.tfvars.example terraform.tfvars   # set subscription_id and budget_emails
+az account show --subscription "<subscription name>" --query id -o tsv   # the subscription_id to use
 terraform init
 terraform plan -out plan.tfplan
 terraform apply plan.tfplan
@@ -21,7 +22,7 @@ terraform apply plan.tfplan
 
 After the first apply, from the repo's root:
 1. Build and push the session image: `sandbox/build.sh`, then
-   `sandbox/push.sh $(terraform -chdir=infra output -raw registry) teapartty-session:dev teapartty-session:v1`.
+   `sandbox/push.sh "" teapartty-session:dev teapartty-session:v1` (the registry and subscription come from Terraform).
 2. Build the control plane and page (`devcontainer/run.sh make release site api-package`), then deploy them with
    `scripts/deploy.sh`.
 3. For the custom domain, set `custom_domain`, apply, then add the TXT record from

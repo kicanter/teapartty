@@ -1,3 +1,8 @@
+output "subscription_id" {
+  description = "For the deploy scripts, so they never use the Azure CLI's default subscription."
+  value       = data.azurerm_client_config.current.subscription_id
+}
+
 output "resource_group" {
   value = azurerm_resource_group.app.name
 }
