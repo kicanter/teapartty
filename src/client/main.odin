@@ -69,6 +69,14 @@ client_control :: proc "c" (op: int, length: int) {
     send(lib.Control_Request{op = lib.Control_Op(op), user_id = string(buffer[:length])})
 }
 
+// The page reconnected (a new WebSocket), so the screen may be out of date.
+@(export)
+client_resync :: proc "c" () {
+    context = odin_context
+    defer free_all(context.temp_allocator)
+    resync(&client)
+}
+
 // Called every few seconds until the screen first renders, in case the daemon wasn't connected yet.
 @(export)
 client_retry :: proc "c" () {

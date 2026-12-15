@@ -53,6 +53,12 @@ retry_snapshot :: proc(client: ^Client) {
     if client.waiting {send(lib.Snapshot_Request{})}
 }
 
+// After reconnecting: Outputs may have been missed, so ask for a snapshot even if one was already requested.
+resync :: proc(client: ^Client) {
+    client.waiting = false
+    request_snapshot(client)
+}
+
 request_snapshot :: proc(client: ^Client) {
     if client.waiting {return}
     client.waiting = true
