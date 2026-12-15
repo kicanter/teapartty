@@ -1,6 +1,7 @@
 // Local emulator of Azure Web PubSub, for local dev. Implements the `json.webpubsub.azure.v1` subprotocol, and the
 // parts of the server side the control plane (api/) uses:
 // - POST /api/hubs/<hub>/groups/<group>/:send sends JSON to a group as the server (no auth: loopback dev only)
+// - POST /api/hubs/<hub>/users/<user>/:closeConnections closes every connection of that user
 // - with EVENT_HANDLER_URL (e.g. http://127.0.0.1:8082/api/v1/events/{event}), connected and disconnected events are
 //   posted there the way Web PubSub's event handler does
 // Without EVENT_HANDLER_URL it does the control plane's job itself: when a user disconnects, it sends a "user left"
@@ -223,9 +224,23 @@ async function postEvent(connection: Connection, event: "connected" | "disconnec
     }
 }
 
-// The server API's send to group: POST /api/hubs/<hub>/groups/<group>/:send with a JSON body.
+const connections = new Set<Connection>();
+
+// The server API: send to group (POST /api/hubs/<hub>/groups/<group>/:send with a JSON body), and close a user's
+// connections (POST /api/hubs/<hub>/users/<user>/:closeConnections).
 const server = createServer((request, response) => {
-    const match = /^\/api\/hubs\/[^/]+\/groups\/([^/]+)\/:send$/.exec(new URL(request.url ?? "/", "http://localhost").pathname);
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const close = /^\/api\/hubs\/[^/]+\/users\/([^/]+)\/:closeConnections$/.exec(path);
+    if (request.method === "POST" && close) {
+        const userId = decodeURIComponent(close[1]);
+        log(`(server) closing ${userId}'s connections`);
+        for (const connection of connections) {
+            if (connection.userId === userId) connection.socket.close(4000, "closed by the server");
+        }
+        response.writeHead(204).end();
+        return;
+    }
+    const match = /^\/api\/hubs\/[^/]+\/groups\/([^/]+)\/:send$/.exec(path);
     if (request.method !== "POST" || !match) {
         response.writeHead(426).end("websocket only\n");
         return;
@@ -269,6 +284,7 @@ sockets.on("connection", (socket, request) => {
         groups: new Set(),
         socket,
     };
+    connections.add(connection);
     log(`${userId} connected (${connection.id}, roles: ${connection.roles.join(" ") || "none"})`);
     send(connection, { type: "system", event: "connected", userId, connectionId: connection.id });
     postEvent(connection, "connected");
@@ -285,6 +301,7 @@ sockets.on("connection", (socket, request) => {
     });
 
     socket.on("close", () => {
+        connections.delete(connection);
         log(`${userId} disconnected (${connection.id})`);
         if (EVENT_HANDLER_URL) postEvent(connection, "disconnected");
         else userLeft(connection);
