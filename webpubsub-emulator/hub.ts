@@ -25,8 +25,8 @@ const EVENT_HANDLER_URL = process.env.EVENT_HANDLER_URL;
 
 // Message type numbers from src/libteapartty/lib.odin
 const MESSAGE_TYPE_NAMES: Record<number, string> = {
-    1: "input", 2: "resize", 3: "control_request", 4: "snapshot_request", 5: "hello", 6: "user_left",
-    100: "output", 101: "snapshot", 102: "control_state", 103: "presence", 104: "reject",
+    1: "input", 2: "resize", 3: "control_request", 4: "snapshot_request", 5: "hello", 6: "user_left", 7: "upload",
+    100: "output", 101: "snapshot", 102: "control_state", 103: "presence", 104: "reject", 105: "upload_result",
 };
 const CONTROL_OPS: Record<number, string> = { 1: "give", 2: "reclaim" };
 const CONTROL_REASONS: Record<number, string> = { 1: "initial", 2: "given", 3: "reclaimed", 4: "controller_left" };
@@ -93,6 +93,8 @@ function describe(data: any): string {
     case "control_state": return `${name} ${data.controller} epoch ${data.epoch} ${CONTROL_REASONS[data.reason] ?? data.reason}`;
     case "snapshot": return `${name} for ${data.target} seq ${data.seq} ${data.cols}x${data.rows} ${size(bytes(data.base64))}`;
     case "user_left": return `${name} ${data.userId}`;
+    case "upload": return `${name} ${data.path} ${size(bytes(data.base64))}`;
+    case "upload_result": return `${name} ${data.path} for ${data.userId}: ${data.error || "saved"}`;
     case "hello": return `${name} ${data.name ?? ""} ${data.color ?? ""}`.trimEnd();
     default: return name;
     }
