@@ -59,7 +59,7 @@ api:
 # (the Linux binary plus functions/, which tells the Functions host to run it as a custom handler).
 site: web
 	rm -rf build/site && mkdir -p build/site
-	cp web/index.html web/style.css web/staticwebapp.config.json build/web/shell.js build/teapartty.wasm build/site/
+	cp web/index.html web/style.css web/staticwebapp.config.json build/web/shell.js build/web/renderer.js build/teapartty.wasm build/site/
 
 api-package:
 	rm -rf build/api-package build/api.zip && mkdir -p build/api-package

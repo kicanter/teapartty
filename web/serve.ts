@@ -20,6 +20,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FILES: Record<string, { path: string; type: string }> = {
     "/style.css": { path: "web/style.css", type: "text/css; charset=utf-8" },
     "/shell.js": { path: "build/web/shell.js", type: "text/javascript; charset=utf-8" },
+    "/renderer.js": { path: "build/web/renderer.js", type: "text/javascript; charset=utf-8" },
     "/teapartty.wasm": { path: "build/teapartty.wasm", type: "application/wasm" },
 };
 const PAGE = { path: "web/index.html", type: "text/html; charset=utf-8" };

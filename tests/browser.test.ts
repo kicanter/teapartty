@@ -16,7 +16,8 @@ after(() => browser?.close());
 async function launch(): Promise<Browser> {
     browser ??= await puppeteer.launch({
         executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
-        args: ["--no-sandbox", "--headless=new"], // no user namespaces in the container for Chromium's sandbox
+        // No user namespaces in the container for Chromium's sandbox. Software WebGL, since there's no GPU.
+        args: ["--no-sandbox", "--headless=new", "--enable-unsafe-swiftshader"],
     });
     return browser;
 }
@@ -101,12 +102,30 @@ async function typeLine(page: Page, text: string) {
 
 test("signing in, creating a session, typing, and the shell exiting ends the session", async () => {
     const stack = await startStack();
-    const { page: kieran } = await host(stack, "kieran");
+    const { page: kieran, path } = await host(stack, "kieran");
     await typeLine(kieran, "printf '\\033[31mred-%s\\033[0m\\n' $((40+2))");
     await waitForScreen(kieran, "red-42");
-    const styled = await kieran.$$eval("#terminal div div", elements =>
+    // WebGL draws it in red.
+    assert.ok(await kieran.$eval("#grid", grid => grid.classList.contains("cells")), "not drawn with WebGL");
+    assert.ok(await kieran.$eval("#canvas", canvas => canvas.getBoundingClientRect().height > 0), "the canvas isn't showing");
+    assert.ok(await kieran.evaluate(() => {
+        const canvas = document.getElementById("canvas") as HTMLCanvasElement;
+        const copy = document.createElement("canvas");
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        const context = copy.getContext("2d")!;
+        context.drawImage(canvas, 0, 0);
+        const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+        for (let i = 0; i < pixels.length; i += 4) if (pixels[i] > pixels[i + 1] + 60 && pixels[i] > pixels[i + 2] + 60) return true;
+        return false;
+    }), "no red on the canvas");
+    // The HTML renderer, on request, styles it.
+    const html = await join(stack, "harry", `${path}?renderer=html`);
+    await waitForScreen(html, "red-42");
+    const styled = await html.$$eval("#terminal div div", elements =>
         elements.filter(element => element.textContent!.includes("red-42")).map(element => element.getAttribute("style")));
     assert.ok(styled.some(style => style?.includes("color")), `red-42 isn't styled: ${JSON.stringify(styled)}`);
+    await html.close();
     assert.equal((await sessionRecord(kieran)).status, "active");
 
     // Ctrl-C reaches the shell as ^C.
@@ -201,14 +220,17 @@ test("the PTY takes the host's window size, not a guest's", async () => {
     const expected = await kieran.evaluate(() => {
         const probe = document.getElementById("probe")!.getBoundingClientRect();
         const screen = document.getElementById("screen")!;
-        const cellWidth = probe.width / 10;
-        return `${Math.floor(screen.clientHeight / probe.height)} ${Math.floor(screen.clientWidth / cellWidth)}`;
+        // The WebGL renderer rounds a cell to whole device pixels.
+        const snap = (size: number) => Math.max(1, Math.round(size * devicePixelRatio)) / devicePixelRatio;
+        return `${Math.floor(screen.clientHeight / snap(probe.height))} ${Math.floor(screen.clientWidth / snap(probe.width / 10))}`;
     });
     await until(() => stack.apiLog().includes("resized from"), 10000, () => `no resize:\n${stack.apiLog()}`);
 
     await join(stack, "harry", path, 1400, 900); // a guest with a bigger window doesn't change it
     await typeLine(kieran, "stty size");
-    await waitForScreen(kieran, `\n${expected}`);
+    await kieran.waitForFunction(
+        (wanted: string) => [...document.querySelectorAll("#terminal div")].some(row => row.textContent === wanted),
+        { timeout: 10000 }, expected);
 });
 
 test("sessions are invite-only until the host invites someone or turns on link sharing", async () => {
@@ -359,4 +381,27 @@ test("the host uploads files into the session, and the shell sees them", async (
     await typeLine(kieran, "cat starter.txt; echo done-$((5*5))");
     await waitForScreen(kieran, "done-25");
     assert.match(await screenText(kieran), /seeded-content-42/);
+});
+
+test("with WebGL, the wheel scrolls through the history, and typing comes back to the bottom", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran");
+    await typeLine(kieran, "for i in $(seq 1 200); do echo row-$i; done");
+    await waitForScreen(kieran, "row-200");
+    const showsRow = (page: Page, text: string) => page.evaluate(
+        (wanted: string) => [...document.querySelectorAll("#terminal div")].some(row => row.textContent === wanted), text);
+    assert.ok(!(await showsRow(kieran, "row-1")), "row-1 is on screen before scrolling");
+
+    const box = (await kieran.$("#grid"))!;
+    const { x, y } = (await box.boundingBox())!;
+    await kieran.mouse.move(x + 50, y + 50);
+    await kieran.mouse.wheel({ deltaY: -100000 });
+    await kieran.waitForFunction(
+        () => [...document.querySelectorAll("#terminal div")].some(row => row.textContent === "row-1"), { timeout: 5000 });
+
+    await kieran.focus("#screen");
+    await kieran.keyboard.press("Space");
+    await kieran.waitForFunction(
+        () => [...document.querySelectorAll("#terminal div")].some(row => row.textContent?.startsWith("row-200")), { timeout: 5000 });
+    assert.ok(!(await showsRow(kieran, "row-1")), "typing didn't scroll back down");
 });

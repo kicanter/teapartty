@@ -4,7 +4,7 @@
 // Pages: / signs in (Static Web Apps' built-in sign-in) and creates sessions, /s/<id> joins one. Joining returns the
 // Web PubSub connection URL and this user's session-scoped id, which is who the daemon sees.
 
-export {}; // a module, so its names stay out of the global scope
+import { Renderer } from "./renderer.js";
 
 type Exports = {
     memory: WebAssembly.Memory;
@@ -19,6 +19,9 @@ type Exports = {
     client_retry(): void;
     client_resync(): void;
     client_render(): void;
+    client_use_cells(enabled: number): void;
+    client_scroll(rows: number): void;
+    client_redraw(): void;
 };
 
 type Member = { userId: string; name: string; online: boolean; handRaised: boolean };
@@ -69,6 +72,10 @@ function nameOf(userId: string): string {
 const screen = document.getElementById("screen")!;
 const terminal = document.getElementById("terminal")!;
 const cursor = document.getElementById("cursor")!;
+const canvas = document.getElementById("canvas") as HTMLCanvasElement;
+// Draws the terminal when the browser has WebGL2 (and ?renderer=html didn't ask for the HTML instead). Without it,
+// the page shows the formatter's HTML.
+let renderer: Renderer | null = null;
 const status = document.getElementById("status")!;
 const notice = document.getElementById("notice")!;
 const giveUser = document.getElementById("give-user") as HTMLSelectElement;
@@ -130,7 +137,8 @@ const imports = {
             started = true;
             const follow = screen.scrollTop + screen.clientHeight >= screen.scrollHeight - 2;
             terminal.innerHTML = readString(pointer, length);
-            gridSize = { cols, rows, scrollbackRows };
+            // The HTML has the whole history, which the page scrolls.
+            gridSize = { cols, rows, scrollbackRows, above: scrollbackRows, shown: scrollbackRows + rows };
             fitToWindow();
             const cell = cellSize();
             cursor.style.top = `${cursorRow * cell.height}px`;
@@ -139,10 +147,29 @@ const imports = {
             placePointers();
             if (follow) screen.scrollTop = screen.scrollHeight;
         },
+        shell_draw: (cellsPointer: number, count: number, textPointer: number, textLength: number, cols: number,
+            rows: number, cursorCol: number, cursorRow: number, cursorShown: number, cursorStyle: number,
+            scrolledUp: number, scrollbackRows: number) => {
+            if (!renderer) return;
+            started = true;
+            const buffer = wasm.memory.buffer;
+            renderer.draw({
+                words: new Uint32Array(buffer, cellsPointer, count * 4),
+                text: new Uint8Array(buffer, textPointer, textLength),
+                cols, rows,
+                cursor: { col: cursorCol, row: cursorRow, shown: !!cursorShown, style: cursorStyle, color: colorOf(currentController) },
+                focused: document.activeElement === screen,
+            });
+            // Only the viewport is drawn, `scrolledUp` rows above the bottom: each viewer scrolls with the wheel.
+            gridSize = { cols, rows, scrollbackRows, above: scrolledUp, shown: rows };
+            fitToWindow();
+            placePointers();
+        },
         shell_control: (pointer: number, length: number, epoch: number, reason: number) => {
             const controller = readString(pointer, length);
             currentController = controller;
             cursor.style.background = colorOf(controller); // the text cursor is the controller's
+            if (renderer) wasm.client_redraw();
             // Given control: the raised hand has been answered.
             if (controller === user && myHandRaised()) setHand(false);
             const who = controller === user ? "You have" : `${nameOf(controller)} has`;
@@ -169,13 +196,15 @@ function showNotice(text: string) {
 
 // One character cell of the terminal font, measured from a probe.
 function cellSize(): { width: number; height: number } {
+    if (renderer) return renderer.cell;
     const probe = document.getElementById("probe")!;
     const box = probe.getBoundingClientRect();
     return { width: box.width / probe.textContent!.length, height: box.height };
 }
 
-// The terminal's size in cells, from the last render.
-let gridSize = { cols: 0, rows: 0, scrollbackRows: 0 };
+// The terminal's size in cells, from the last render. #grid shows `shown` rows, starting `above` rows above the top
+// of the screen.
+let gridSize = { cols: 0, rows: 0, scrollbackRows: 0, above: 0, shown: 0 };
 let zoom = 1;
 
 // The host's window sets the terminal's size. Everyone else sees it zoomed out to fit their window's width if it's
@@ -188,7 +217,7 @@ function fitToWindow() {
     grid.style.zoom = String(zoom);
     // The whole terminal, not just the lines printed so far, so pointers work over its empty part too.
     grid.style.minWidth = `${width}px`;
-    grid.style.minHeight = `${(gridSize.scrollbackRows + gridSize.rows) * cell.height}px`;
+    grid.style.minHeight = `${gridSize.shown * cell.height}px`;
 }
 
 // --- pointers ---
@@ -212,7 +241,9 @@ function placePointers() {
     const cell = cellSize();
     for (const pointer of pointers.values()) {
         pointer.element.style.left = `${pointer.x * cell.width}px`;
-        pointer.element.style.top = `${(gridSize.scrollbackRows + pointer.y) * cell.height}px`;
+        pointer.element.style.top = `${(gridSize.above + pointer.y) * cell.height}px`;
+        // Scrolled out of this viewer's view.
+        pointer.element.hidden = gridSize.above + pointer.y < 0 || gridSize.above + pointer.y > gridSize.shown;
     }
 }
 
@@ -263,7 +294,7 @@ element("grid").addEventListener("mousemove", event => {
     const cell = cellSize();
     const box = element("grid").getBoundingClientRect();
     const x = (event.clientX - box.left) / zoom / cell.width;
-    const y = (event.clientY - box.top) / zoom / cell.height - gridSize.scrollbackRows;
+    const y = (event.clientY - box.top) / zoom / cell.height - gridSize.above;
     // At most 10 a second, always sending the latest position.
     clearTimeout(pendingPointer);
     const wait = 100 - (Date.now() - lastPointerSent);
@@ -273,6 +304,23 @@ element("grid").addEventListener("mouseleave", () => {
     clearTimeout(pendingPointer);
     sendPointer({ gone: true });
 });
+
+// With the WebGL renderer, the wheel scrolls this viewer's history (the HTML scrolls as a page instead).
+let wheelRows = 0;
+screen.addEventListener("wheel", event => {
+    if (!renderer) return;
+    event.preventDefault();
+    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * cellSize().height
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * screen.clientHeight : event.deltaY;
+    wheelRows += pixels / cellSize().height;
+    const rows = Math.trunc(wheelRows);
+    if (rows === 0) return;
+    wheelRows -= rows;
+    wasm.client_scroll(rows);
+}, { passive: false });
+
+// The cursor is hollow while the terminal isn't focused.
+for (const type of ["focus", "blur"]) screen.addEventListener(type, () => { if (renderer) wasm.client_redraw(); });
 
 // The host's window decides the PTY size. Everyone else scrolls.
 function sendSize() {
@@ -733,16 +781,33 @@ async function joinSession(id: string) {
     const { instance } = await WebAssembly.instantiateStreaming(fetch("/teapartty.wasm"), imports);
     wasm = instance.exports as unknown as Exports;
     wasm._start();
+    if (new URLSearchParams(location.search).get("renderer") !== "html") {
+        renderer = Renderer.create(canvas, terminal, element("probe"));
+    }
+    if (renderer) {
+        element("grid").classList.add("cells");
+        canvas.hidden = false;
+        wasm.client_use_cells(1);
+    }
 
     status.textContent = session.status === "starting" ? "Starting the session..." : "Connecting...";
     connect(joined.body.connectionUrl, false);
 
+    // The terminal's area changes with the window, and with the header when it wraps (e.g. once the host's buttons
+    // show).
     let resizeTimer: number | undefined;
-    window.addEventListener("resize", () => {
+    new ResizeObserver(() => {
         fitToWindow();
         placePointers();
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(sendSize, 100);
+    }).observe(screen);
+    // Zooming the page, or moving the window to a screen with another pixel ratio, changes the cell size.
+    window.addEventListener("resize", () => {
+        if (!renderer?.measure()) return;
+        wasm.client_redraw();
+        fitToWindow();
+        sendSize();
     });
 
     function frame() {

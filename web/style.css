@@ -173,6 +173,30 @@ header {
     width: max-content;
 }
 
+/* The WebGL renderer: the canvas draws the terminal, and the text lies over it, invisible but selectable. */
+#grid.cells {
+    overflow: hidden;
+}
+
+#canvas {
+    display: block;
+}
+
+#grid.cells #terminal {
+    position: absolute;
+    inset: 0;
+    color: transparent;
+    white-space: pre;
+}
+
+#grid.cells #terminal ::selection {
+    background: rgba(129, 162, 190, 0.4);
+}
+
+#grid.cells #cursor {
+    display: none;
+}
+
 #pointers {
     position: absolute;
     inset: 0;
