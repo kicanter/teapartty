@@ -34,6 +34,8 @@ Client :: struct {
     epoch:      u64,
     input_seq:  u64,
     dirty:      bool, // `term` changed since the last render
+    keys:       ghostty.Key_Encoder,
+    key_event:  ghostty.Key_Event, // reused for every key press
 }
 
 // Send message to daemon.
@@ -188,6 +190,35 @@ send_input :: proc(client: ^Client, bytes: []u8) {
     client.input_seq += 1
     encoded := base64.encode(bytes, allocator = context.temp_allocator)
     send(lib.Input{epoch = client.epoch, seq = client.input_seq, base64 = encoded})
+}
+
+// Encodes a key press into terminal bytes with libghostty's key encoder, following the terminal's current modes
+// (application cursor keys, keypad mode, Kitty keyboard protocol, ...), and sends them. Returns how many bytes it
+// sent: 0 when the key produces nothing (e.g. a lone modifier), -1 before the first snapshot.
+send_key :: proc(client: ^Client, key: ghostty.Key, mods: ghostty.Mods, text: []u8, unshifted: u32, action: ghostty.Key_Action) -> int {
+    if client.term == nil {return -1}
+    if client.keys == nil {
+        if ghostty.key_encoder_new(nil, &client.keys) != .Success || ghostty.key_event_new(nil, &client.key_event) != .Success {
+            log.error("creating the key encoder failed")
+            return -1
+        }
+    }
+    ghostty.key_encoder_set_from_terminal(client.keys, client.term)
+    event := client.key_event
+    ghostty.key_event_set_action(event, action)
+    ghostty.key_event_set_key(event, key)
+    ghostty.key_event_set_mods(event, mods)
+    // Shift that produced the text (e.g. "A") is already in it.
+    ghostty.key_event_set_consumed_mods(event, mods & {.Shift} if len(text) > 0 else {})
+    ghostty.key_event_set_utf8(event, ghostty.String{ptr = raw_data(text), len = c.size_t(len(text))})
+    ghostty.key_event_set_unshifted_codepoint(event, unshifted)
+
+    buffer: [128]u8
+    written: c.size_t
+    result := ghostty.key_encoder_encode(client.keys, event, raw_data(buffer[:]), len(buffer), &written)
+    if result != .Success || written == 0 {return 0}
+    send_input(client, buffer[:written])
+    return int(written)
 }
 
 // The PTY follows the host's window, so only the host sends its size.

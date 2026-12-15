@@ -7,6 +7,7 @@ import "base:runtime"
 import "core:log"
 import "core:strings"
 
+import "bindings:ghostty"
 import lib "src:libteapartty"
 
 // Exports are called from JS without an Odin context, so they all use the one set up in main.
@@ -43,6 +44,22 @@ client_message :: proc "c" (length: int) {
     context = odin_context
     defer free_all(context.temp_allocator)
     handle_message(&client, buffer[:length])
+}
+
+// A key press: `key` is libghostty's key number, `mods` its modifier bits, `unshifted` the key's codepoint without
+// shift, and the text it typed (if any) is in the buffer. Returns the bytes sent (see send_key).
+@(export)
+client_key :: proc "c" (key: int, mods: int, length: int, unshifted: int, action: int) -> int {
+    context = odin_context
+    defer free_all(context.temp_allocator)
+    return send_key(
+        &client,
+        ghostty.Key(key),
+        transmute(ghostty.Mods)u16(mods),
+        buffer[:length],
+        u32(unshifted),
+        ghostty.Key_Action(action),
+    )
 }
 
 // Keystrokes, as terminal bytes, are in the buffer.

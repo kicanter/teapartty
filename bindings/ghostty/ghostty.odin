@@ -34,6 +34,34 @@ Terminal :: distinct rawptr
 Formatter :: distinct rawptr
 Snapshot_Decoder :: distinct rawptr
 
+Key_Encoder :: distinct rawptr
+Key_Event :: distinct rawptr
+
+// A physical key, numbered like libghostty's GhosttyKey (which follows the W3C KeyboardEvent.code names).
+Key :: distinct c.int
+
+Key_Action :: enum c.int {
+    Release = 0,
+    Press   = 1,
+    Repeat  = 2,
+}
+
+Mod :: enum u16 {
+    Shift     = 0,
+    Ctrl      = 1,
+    Alt       = 2,
+    Super     = 3,
+    Caps_Lock = 4,
+    Num_Lock  = 5,
+}
+Mods :: bit_set[Mod;u16]
+
+// Bytes that aren't null-terminated.
+String :: struct {
+    ptr: [^]u8,
+    len: c.size_t,
+}
+
 // Opaque, we always pass nil to use the library's default allocator.
 Allocator :: struct {}
 
@@ -106,6 +134,22 @@ foreign ghostty_vt {
     snapshot_decoder_new_buf :: proc(allocator: ^Allocator, out: ^Snapshot_Decoder, ptr: [^]u8, len: c.size_t) -> Result ---
     snapshot_decoder_decode :: proc(decoder: Snapshot_Decoder, out: ^Terminal) -> Result ---
     snapshot_decoder_free :: proc(decoder: Snapshot_Decoder) ---
+
+    // Encodes key events the way the terminal's modes say (cursor key mode, keypad mode, Kitty keyboard flags, ...).
+    key_encoder_new :: proc(allocator: ^Allocator, encoder: ^Key_Encoder) -> Result ---
+    key_encoder_free :: proc(encoder: Key_Encoder) ---
+    key_encoder_set_from_terminal :: proc(encoder: Key_Encoder, terminal: Terminal) -> Result ---
+    key_encoder_encode :: proc(encoder: Key_Encoder, event: Key_Event, buf: [^]u8, buf_len: c.size_t, out_written: ^c.size_t) -> Result ---
+
+    key_event_new :: proc(allocator: ^Allocator, event: ^Key_Event) -> Result ---
+    key_event_free :: proc(event: Key_Event) ---
+    key_event_set_action :: proc(event: Key_Event, action: Key_Action) -> Result ---
+    key_event_set_key :: proc(event: Key_Event, key: Key) -> Result ---
+    key_event_set_mods :: proc(event: Key_Event, mods: Mods) -> Result ---
+    key_event_set_consumed_mods :: proc(event: Key_Event, consumed_mods: Mods) -> Result ---
+    // The event borrows the text: it must stay valid until the event is encoded.
+    key_event_set_utf8 :: proc(event: Key_Event, utf8: String) -> Result ---
+    key_event_set_unshifted_codepoint :: proc(event: Key_Event, codepoint: u32) -> Result ---
 
     free :: proc(allocator: ^Allocator, ptr: [^]u8, len: c.size_t) ---
 }
