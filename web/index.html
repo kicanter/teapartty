@@ -40,10 +40,23 @@
                 <select id="give-user" aria-label="Give control to"></select>
                 <button id="give">Give control</button>
                 <button id="reclaim">Reclaim</button>
+                <button id="share-toggle">Share</button>
                 <button id="end">End session</button>
             </span>
             <button id="copy-link">Copy link</button>
         </header>
+        <section id="share" hidden>
+            <label><input type="checkbox" id="link-sharing"> Anyone signed in who has the link can join</label>
+            <p>Invited (they can join without link sharing):</p>
+            <ul id="invite-list"></ul>
+            <form id="invite-form">
+                <select id="invite-provider" aria-label="Sign-in provider"></select>
+                <input id="invite-name" required maxlength="254" placeholder="their username or email there" aria-label="Name">
+                <button>Invite</button>
+            </form>
+            <p id="share-error" class="error" hidden></p>
+        </section>
+        <div id="away" role="status" hidden></div>
         <div id="notice" role="status" hidden></div>
         <main id="screen" tabindex="0">
             <div id="terminal"></div>

@@ -20,7 +20,27 @@ type Exports = {
 };
 
 type Member = { userId: string; name: string; online: boolean };
-type SessionView = { id: string; title: string; status: string; hostUserId: string; you: string; members: Member[] };
+type Invite = { provider: string; name: string };
+type SessionView = {
+    id: string; title: string; status: string; hostUserId: string; you: string; members: Member[];
+    hostAwayEndsAt?: string;
+    linkSharing?: boolean; invited?: Invite[]; // only for the host
+};
+
+// Sign-in providers by Static Web Apps' id, matching signInProviders in api/access.go.
+const PROVIDERS: Record<string, string> = { aad: "Microsoft", github: "GitHub" };
+
+// A user's sign-in provider, from their session-scoped id (<session>/<provider>/<id>).
+const providerOf = (userId: string) => userId.split("/")[1] ?? "";
+
+// A small label saying which sign-in a name belongs to.
+function providerBadge(provider: string): HTMLElement {
+    const badge = document.createElement("span");
+    badge.className = "provider";
+    badge.dataset.provider = provider;
+    badge.textContent = PROVIDERS[provider] ?? provider;
+    return badge;
+}
 
 // From libteapartty
 const Control_Op = { Give: 1, Reclaim: 2 } as const;
@@ -239,8 +259,63 @@ function updateMembers(session: SessionView) {
     const selected = giveUser.value;
     giveUser.replaceChildren(...session.members
         .filter(member => member.userId !== user)
-        .map(member => new Option(`${member.name}${member.online ? "" : " (offline)"}`, member.userId)));
+        .map(member => new Option(
+            `${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.online ? "" : ", offline"}`, member.userId)));
     if ([...giveUser.options].some(option => option.value === selected)) giveUser.value = selected;
+
+    // Guests see when the session will end if the host doesn't come back.
+    const away = element("away");
+    if (session.hostAwayEndsAt && !isHost) {
+        const ends = new Date(session.hostAwayEndsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        away.textContent = `The host is away. The session ends at ${ends} unless they come back.`;
+        away.hidden = false;
+    } else {
+        away.hidden = true;
+    }
+    if (session.invited) updateShare(session.linkSharing ?? false, session.invited);
+}
+
+// --- sharing (host only) ---
+
+let access: { linkSharing: boolean; invited: Invite[] } = { linkSharing: false, invited: [] };
+
+function updateShare(linkSharing: boolean, invited: Invite[]) {
+    access = { linkSharing, invited };
+    (element("link-sharing") as HTMLInputElement).checked = linkSharing;
+    element("invite-list").replaceChildren(...invited.map((entry, index) => {
+        const item = document.createElement("li");
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.addEventListener("click", () => saveAccess({ ...access, invited: access.invited.filter((_, i) => i !== index) }));
+        item.append(providerBadge(entry.provider), entry.name, remove);
+        return item;
+    }));
+}
+
+async function saveAccess(wanted: { linkSharing: boolean; invited: Invite[] }) {
+    const saved = await call("PUT", `/api/v1/sessions/${sessionID}/access`, wanted);
+    const error = element("share-error");
+    error.hidden = saved.status === 200;
+    if (saved.status !== 200) {
+        error.textContent = saved.body.error ?? `Couldn't save (${saved.status}).`;
+        updateShare(access.linkSharing, access.invited); // put the checkbox back
+        return;
+    }
+    updateShare(saved.body.linkSharing, saved.body.invited);
+}
+
+function setUpSharing() {
+    element("invite-provider").replaceChildren(...Object.entries(PROVIDERS).map(([id, name]) => new Option(name, id)));
+    element("share-toggle").addEventListener("click", () => { element("share").hidden = !element("share").hidden; });
+    element("link-sharing").addEventListener("change", event =>
+        saveAccess({ ...access, linkSharing: (event.target as HTMLInputElement).checked }));
+    element("invite-form").addEventListener("submit", event => {
+        event.preventDefault();
+        const provider = (element("invite-provider") as HTMLSelectElement).value;
+        const nameInput = element("invite-name") as HTMLInputElement;
+        saveAccess({ ...access, invited: [...access.invited, { provider, name: nameInput.value }] });
+        nameInput.value = "";
+    });
 }
 
 async function refreshMembers() {
@@ -251,6 +326,7 @@ async function refreshMembers() {
 function setUpHostControls() {
     if (!isHost) return;
     element("host-controls").hidden = false;
+    setUpSharing();
     giveUser.addEventListener("focus", refreshMembers);
     element("give").addEventListener("click", () => {
         if (giveUser.value) wasm.client_control(Control_Op.Give, pass(encoder.encode(giveUser.value)));
@@ -289,6 +365,9 @@ async function joinSession(id: string) {
     document.title = `${session.title || "Session"} - teapartty`;
     show("session");
     setUpHostControls();
+    updateMembers(session);
+    // Members and the host's presence change on their own, so keep them fresh.
+    setInterval(refreshMembers, 30000);
 
     const { instance } = await WebAssembly.instantiateStreaming(fetch("/teapartty.wasm"), imports);
     wasm = instance.exports as unknown as Exports;

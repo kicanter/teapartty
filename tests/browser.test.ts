@@ -31,8 +31,17 @@ async function signIn(stack: Stack, name: string, path: string, width = 900, hei
     return page;
 }
 
-// Signs in, creates a session from the lobby, and waits until the shell is up.
-async function host(stack: Stack, name: string, width?: number, height?: number): Promise<{ page: Page; path: string }> {
+// Turns on link sharing for the host's session, so anyone signed in can join.
+async function allowEveryone(page: Page) {
+    const status = await page.evaluate(() => fetch(location.pathname.replace("/s/", "/api/v1/sessions/") + "/access", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ linkSharing: true, invited: [] }),
+    }).then(response => response.status));
+    assert.equal(status, 200);
+}
+
+// Signs in, creates a session from the lobby, waits until the shell is up, and (unless told not to) turns on link
+// sharing so the test's other users can join.
+async function host(stack: Stack, name: string, width?: number, height?: number, shareLink = true): Promise<{ page: Page; path: string }> {
     const page = await signIn(stack, name, "/", width, height);
     await page.waitForSelector("#lobby:not([hidden])");
     await page.type("#title", "test session");
@@ -40,6 +49,7 @@ async function host(stack: Stack, name: string, width?: number, height?: number)
     const path = new URL(page.url()).pathname;
     assert.match(path, /^\/s\/[a-z2-7]{16}$/);
     await waitForStatus(page, "You have control");
+    if (shareLink) await allowEveryone(page);
     return { page, path };
 }
 
@@ -196,4 +206,41 @@ test("the PTY takes the host's window size, not a guest's", async () => {
     await join(stack, "harry", path, 1400, 900); // a guest with a bigger window doesn't change it
     await typeLine(kieran, "stty size");
     await waitForScreen(kieran, `\n${expected}`);
+});
+
+test("sessions are invite-only until the host invites someone or turns on link sharing", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran", undefined, undefined, false);
+
+    // Not invited: turned away, with the name to give the host.
+    const stranger = await signIn(stack, "stranger", path);
+    await stranger.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("not invited"));
+    assert.match(await stranger.$eval("#message-text", element => element.textContent!), /invite stranger/);
+
+    // Kieran invites Harry by GitHub username, through the Share panel.
+    await kieran.bringToFront();
+    await kieran.click("#share-toggle");
+    await kieran.select("#invite-provider", "github");
+    await kieran.type("#invite-name", "Harry");
+    await kieran.click("#invite-form button");
+    await kieran.waitForFunction(() => document.querySelector("#invite-list li")?.textContent?.includes("harry"));
+    assert.equal(await kieran.$eval("#invite-list li .provider", badge => badge.textContent), "GitHub");
+
+    // A Microsoft account named harry isn't the GitHub harry.
+    const otherHarry = await (async () => {
+        const context = await (await launch()).createBrowserContext();
+        const page = await context.newPage();
+        await page.goto(`${stack.webURL}/.auth/login/aad?${new URLSearchParams({ name: "harry", post_login_redirect_uri: path })}`);
+        return page;
+    })();
+    await otherHarry.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("not invited"));
+    const harry = await join(stack, "harry", path);
+    await waitForStatus(harry, "kieran has control");
+
+    // Link sharing lets the stranger in.
+    await kieran.bringToFront();
+    await kieran.click("#link-sharing");
+    await kieran.waitForFunction(() => (document.getElementById("link-sharing") as HTMLInputElement).checked);
+    await stranger.reload();
+    await waitForStatus(stranger, "kieran has control");
 });

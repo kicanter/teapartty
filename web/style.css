@@ -71,6 +71,46 @@ a {
     font-weight: 600;
 }
 
+#share {
+    padding: 0.4em 0.8em 0.8em;
+    border-bottom: 1px solid #373b41;
+}
+
+#share ul {
+    margin: 0.3em 0;
+    padding-left: 1.2em;
+}
+
+#share li button {
+    margin-left: 0.5em;
+    padding: 0 0.5em;
+}
+
+#away {
+    padding: 0.3em 0.8em;
+    background: #5f553a;
+}
+
+/* Which sign-in a name belongs to. */
+.provider {
+    display: inline-block;
+    margin-right: 0.4em;
+    padding: 0 0.4em;
+    border-radius: 3px;
+    font-size: 0.85em;
+    color: #fff;
+    background: #555;
+}
+
+.provider[data-provider="github"] {
+    background: #24292f;
+    outline: 1px solid #57606a;
+}
+
+.provider[data-provider="aad"] {
+    background: #0067b8;
+}
+
 header {
     display: flex;
     gap: 1em;
