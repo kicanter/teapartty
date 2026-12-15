@@ -31,6 +31,7 @@ In_Message_Type :: enum u8 {
     Snapshot_Request = 4,
     Hello            = 5,
     User_Left        = 6,
+    Upload           = 7,
 }
 
 // Messages the daemon sends clients, on `out`. Values may range from 100+ inclusive.
@@ -41,6 +42,7 @@ Out_Message_Type :: enum u8 {
     Control_State = 102,
     Presence      = 103,
     Reject        = 104,
+    Upload_Result = 105,
 }
 
 // Common to every message on `in`.
@@ -175,6 +177,25 @@ Reject :: struct {
     reason:  Reject_Reason,
 }
 
+// Largest file an Upload carries, so its message (base64 in JSON) stays under Web PubSub's 1 MB limit.
+UPLOAD_MAX_BYTES :: 512 * 1024
+
+// Host-only: a file to put in the session (seeded files), at `path` relative to the directory the shell started in.
+// Parent directories are created. It's written as the shell's user, so it can't go anywhere the shell couldn't write.
+Upload :: struct {
+    using _: In_Header,
+    path:    string,
+    base64:  string,
+}
+
+// Whether an Upload worked, for the user who sent it. `error` is empty if it did.
+Upload_Result :: struct {
+    using _: Out_Header,
+    user_id: string `json:"userId"`,
+    path:    string,
+    error:   string `json:"error,omitempty"`,
+}
+
 // Reads `version` and `type` (`Header` is In_Header or Out_Header) to pick the struct to decode the message into.
 decode_header :: proc(
     $Header: typeid,
@@ -203,6 +224,8 @@ in_message_type :: proc($T: typeid) -> In_Message_Type {
         return .Hello
     } else when T == User_Left {
         return .User_Left
+    } else when T == Upload {
+        return .Upload
     } else {
         #panic("not a message sent on `in`")
     }
@@ -220,6 +243,8 @@ out_message_type :: proc($T: typeid) -> Out_Message_Type {
         return .Presence
     } else when T == Reject {
         return .Reject
+    } else when T == Upload_Result {
+        return .Upload_Result
     } else {
         #panic("not a message sent on `out`")
     }

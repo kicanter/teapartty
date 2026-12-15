@@ -106,6 +106,8 @@ handle_message :: proc(client: ^Client, data: []u8) {
         reject: lib.Reject
         if json.unmarshal(data, &reject, allocator = context.temp_allocator) != nil {return}
         if reject.user_id == client.user_id {shell_rejected(int(reject.seq), int(reject.reason))}
+    case .Upload_Result:
+    // The page shows these (it sent the Upload).
     case .Presence:
     // TODO: Not sent by the daemon yet.
     case .Invalid:

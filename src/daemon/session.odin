@@ -38,6 +38,7 @@ Session :: struct {
     cols:       u16,
     rows:       u16,
     rejects:    Reject_Run,
+    user:       Shell_User, // who the shell (and uploaded files) run as
 }
 
 // Consecutive rejected inputs from one user for one reason, logged as one line instead of one per keystroke.
@@ -111,6 +112,7 @@ run_session :: proc() -> Result {
         epoch      = 1,
         cols       = cols,
         rows       = rows,
+        user       = user,
     }
     if publish(
            &session,
@@ -365,6 +367,24 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         if left.user_id == session.controller && session.controller != session.host {
             return change_controller(session, session.host, .Controller_Left)
         }
+    case .Upload:
+        if from_server {return .None}
+        upload, upload_ok := decode_data(lib.Upload, raw, context.temp_allocator)
+        if !upload_ok {return .None}
+        problem := ""
+        if sender != session.host {
+            problem = "only the host can upload files"
+        } else if !valid_upload_path(upload.path) {
+            problem = "not a path inside the session's directory"
+        } else if bytes, err := base64.decode(upload.base64, allocator = context.temp_allocator); err != nil {
+            problem = "not base64"
+        } else if len(bytes) > lib.UPLOAD_MAX_BYTES {
+            problem = "too big (at most 512 KB)"
+        } else if !write_upload(upload.path, bytes, session.user) {
+            problem = "couldn't write it (is that path a directory, a symlink, or not writable?)"
+        }
+        log.infof("upload of %q from %s: %s", upload.path, sender, problem if problem != "" else "saved")
+        return publish(session, lib.Upload_Result{user_id = sender, path = upload.path, error = problem})
     case .Hello:
         // TODO: Names and colors come with presence, which isn't implemented yet.
         log.debugf("ignoring a hello from %s", who)
