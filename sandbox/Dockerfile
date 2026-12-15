@@ -7,7 +7,7 @@ FROM debian:trixie-slim
 
 # The shared shell and the tools available in it: Debian package names.
 ARG SESSION_SHELL=zsh
-ARG SESSION_PACKAGES="less nano vim-tiny"
+ARG SESSION_PACKAGES="curl fzf git htop jq less nano ripgrep vim"
 RUN for package in $SESSION_SHELL $SESSION_PACKAGES; do \
         case "$package" in *[!a-z0-9.+-]*) echo "not a Debian package name: $package" >&2; exit 1 ;; esac; \
     done \

@@ -6,7 +6,7 @@
 #
 #   sandbox/build.sh [tag]  default tag teapartty-session:dev
 #   SESSION_SHELL           the shared shell, a Debian package name (default zsh)
-#   SESSION_PACKAGES        tools to install alongside it (default "less nano vim-tiny")
+#   SESSION_PACKAGES        tools to install alongside it (default: curl fzf git htop jq less nano ripgrep vim)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
