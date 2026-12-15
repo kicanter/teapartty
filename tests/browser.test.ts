@@ -295,3 +295,34 @@ test("a dropped connection reconnects and catches up on what it missed", async (
     await waitForScreen(harry, "while-harry-was-gone-16", 20000);
     await waitForStatus(harry, "kieran has control");
 });
+
+test("everyone sees each other's pointers in their colors, and a narrow guest's view fits their window", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran", 1100, 600);
+    const harry = await join(stack, "harry", path, 600, 500);
+
+    // Kieran's pointer shows up in Harry's window, labeled and colored, and goes away when it leaves the terminal.
+    await kieran.bringToFront();
+    const box = (await kieran.$("#grid"))!;
+    const rect = (await box.boundingBox())!;
+    await kieran.mouse.move(rect.x + 40, rect.y + 30);
+    await kieran.mouse.move(rect.x + 120, rect.y + 60, { steps: 5 });
+    await harry.bringToFront();
+    await harry.waitForFunction(() => document.querySelector(".pointer .label")?.textContent === "kieran", { timeout: 10000 });
+    const color = await harry.$eval(".pointer .label", label => (label as HTMLElement).style.background);
+    assert.ok(color, "pointer label has no color");
+    await kieran.bringToFront();
+    await kieran.mouse.move(rect.x + rect.width + 50, rect.y + rect.height + 200);
+    await harry.bringToFront();
+    await harry.waitForFunction(() => !document.querySelector(".pointer"), { timeout: 10000 });
+
+    // The terminal follows Kieran's wider window, so Harry's view is zoomed out to fit his width. Kieran's isn't.
+    await typeLine(kieran, "echo wide-$((2*2))");
+    await waitForScreen(harry, "wide-4");
+    const fit = await harry.evaluate(() => {
+        const grid = document.getElementById("grid")!;
+        return { zoom: Number(grid.style.zoom), fits: grid.getBoundingClientRect().width <= document.getElementById("screen")!.clientWidth + 1 };
+    });
+    assert.ok(fit.zoom < 1 && fit.fits, `Harry's view: ${JSON.stringify(fit)}`);
+    assert.equal(await kieran.$eval("#grid", grid => (grid as HTMLElement).style.zoom), "1");
+});

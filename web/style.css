@@ -166,6 +166,41 @@ header {
     outline: 1px solid var(--foreground);
 }
 
+/* The terminal and what's drawn over it. Guests' views are zoomed out to fit when the terminal is wider than their
+   window. */
+#grid {
+    position: relative;
+    width: max-content;
+}
+
+#pointers {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.pointer {
+    position: absolute;
+    transition: left 0.1s linear, top 0.1s linear;
+}
+
+.pointer .arrow {
+    width: 12px;
+    height: 16px;
+    clip-path: polygon(0 0, 100% 70%, 45% 70%, 0 100%);
+}
+
+.pointer .label {
+    position: absolute;
+    left: 10px;
+    top: 12px;
+    padding: 0 0.3em;
+    border-radius: 3px;
+    font: 11px system-ui, sans-serif;
+    color: #fff;
+    white-space: nowrap;
+}
+
 .disconnected #screen {
     opacity: 0.5;
 }

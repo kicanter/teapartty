@@ -124,19 +124,24 @@ const imports = {
     },
     teapartty: {
         shell_send: (pointer: number, length: number) => sendToGroup(readString(pointer, length)),
-        shell_render: (pointer: number, length: number, cursorRow: number, cursorCol: number, cursorVisible: number) => {
+        shell_render: (pointer: number, length: number, cursorRow: number, cursorCol: number, cursorVisible: number,
+            cols: number, rows: number, scrollbackRows: number) => {
             started = true;
             const follow = screen.scrollTop + screen.clientHeight >= screen.scrollHeight - 2;
             terminal.innerHTML = readString(pointer, length);
+            gridSize = { cols, rows, scrollbackRows };
+            fitToWindow();
             const cell = cellSize();
             cursor.style.top = `${cursorRow * cell.height}px`;
             cursor.style.left = `${cursorCol * cell.width}px`;
             cursor.hidden = !cursorVisible;
+            placePointers();
             if (follow) screen.scrollTop = screen.scrollHeight;
         },
         shell_control: (pointer: number, length: number, epoch: number, reason: number) => {
             const controller = readString(pointer, length);
             currentController = controller;
+            cursor.style.background = colorOf(controller); // the text cursor is the controller's
             // Given control: the raised hand has been answered.
             if (controller === user && myHandRaised()) setHand(false);
             const who = controller === user ? "You have" : `${nameOf(controller)} has`;
@@ -167,6 +172,106 @@ function cellSize(): { width: number; height: number } {
     const box = probe.getBoundingClientRect();
     return { width: box.width / probe.textContent!.length, height: box.height };
 }
+
+// The terminal's size in cells, from the last render.
+let gridSize = { cols: 0, rows: 0, scrollbackRows: 0 };
+let zoom = 1;
+
+// The host's window sets the terminal's size. Everyone else sees it zoomed out to fit their window's width if it's
+// wider, never zoomed in.
+function fitToWindow() {
+    const cell = cellSize();
+    const width = gridSize.cols * cell.width;
+    zoom = isHost || width === 0 ? 1 : Math.min(1, (screen.clientWidth - 2) / width);
+    const grid = element("grid");
+    grid.style.zoom = String(zoom);
+    // The whole terminal, not just the lines printed so far, so pointers work over its empty part too.
+    grid.style.minWidth = `${width}px`;
+    grid.style.minHeight = `${(gridSize.scrollbackRows + gridSize.rows) * cell.height}px`;
+}
+
+// --- pointers ---
+
+// Everyone's mouse over the terminal, in their color. Positions are in cells (fractional), with rows counted from
+// the top of the screen rather than the history, so they mean the same place in every window. They go through the
+// session's pointers group, which every member both joins and sends to (the daemon isn't involved).
+const POINTER_COLORS = ["#e06c75", "#61afef", "#98c379", "#e5c07b", "#c678dd", "#56b6c2", "#d19a66", "#be5046"];
+let POINTERS = "";
+
+function colorOf(userId: string): string {
+    let hash = 0;
+    for (const character of userId) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+    return POINTER_COLORS[hash % POINTER_COLORS.length];
+}
+
+type Pointer = { x: number; y: number; element: HTMLElement; seen: number };
+const pointers = new Map<string, Pointer>(); // by session-scoped user id
+
+function placePointers() {
+    const cell = cellSize();
+    for (const pointer of pointers.values()) {
+        pointer.element.style.left = `${pointer.x * cell.width}px`;
+        pointer.element.style.top = `${(gridSize.scrollbackRows + pointer.y) * cell.height}px`;
+    }
+}
+
+function showPointer(userId: string, position: { x?: number; y?: number; gone?: boolean }) {
+    let pointer = pointers.get(userId);
+    if (position.gone || typeof position.x !== "number" || typeof position.y !== "number") {
+        pointer?.element.remove();
+        pointers.delete(userId);
+        return;
+    }
+    if (!pointer) {
+        const element = document.createElement("div");
+        element.className = "pointer";
+        const arrow = document.createElement("div");
+        arrow.className = "arrow";
+        arrow.style.background = colorOf(userId);
+        const label = document.createElement("div");
+        label.className = "label";
+        label.style.background = colorOf(userId);
+        label.textContent = nameOf(userId);
+        element.append(arrow, label);
+        document.getElementById("pointers")!.append(element);
+        pointer = { x: 0, y: 0, element, seen: 0 };
+        pointers.set(userId, pointer);
+    }
+    pointer.x = Math.max(0, Math.min(position.x, gridSize.cols));
+    pointer.y = Math.max(-gridSize.scrollbackRows, Math.min(position.y, gridSize.rows));
+    pointer.seen = Date.now();
+    placePointers();
+}
+
+// Pointers that stopped moving for a while (their owner left without saying so).
+setInterval(() => {
+    for (const [userId, pointer] of pointers) {
+        if (Date.now() - pointer.seen > 10000) showPointer(userId, { gone: true });
+    }
+}, 2000);
+
+let lastPointerSent = 0;
+let pendingPointer: number | undefined;
+
+function sendPointer(data: object) {
+    if (socket?.readyState !== WebSocket.OPEN || !POINTERS) return;
+    socket.send(JSON.stringify({ type: "sendToGroup", group: POINTERS, dataType: "json", noEcho: true, data }));
+}
+
+element("grid").addEventListener("mousemove", event => {
+    const cell = cellSize();
+    const box = element("grid").getBoundingClientRect();
+    const x = (event.clientX - box.left) / zoom / cell.width;
+    const y = (event.clientY - box.top) / zoom / cell.height - gridSize.scrollbackRows;
+    // At most 10 a second, always sending the latest position.
+    clearTimeout(pendingPointer);
+    const wait = 100 - (Date.now() - lastPointerSent);
+    pendingPointer = setTimeout(() => { lastPointerSent = Date.now(); sendPointer({ x, y }); }, Math.max(0, wait));
+});
+element("grid").addEventListener("mouseleave", () => {
+    clearTimeout(pendingPointer);
+    sendPointer({ gone: true });
+});
 
 // The host's window decides the PTY size. Everyone else scrolls.
 function sendSize() {
@@ -424,6 +529,7 @@ function connect(connectionUrl: string, reconnecting: boolean) {
             }
             document.body.classList.remove("disconnected");
             reconnectDelay = 1000;
+            socket.send(JSON.stringify({ type: "joinGroup", group: POINTERS, ackId: nextAckId++ }));
             if (reconnecting) {
                 wasm.client_resync();
                 refreshMembers();
@@ -437,6 +543,10 @@ function connect(connectionUrl: string, reconnecting: boolean) {
                 if (started) clearInterval(retry);
                 else wasm.client_retry();
             }, 2000);
+            return;
+        }
+        if (frame.type === "message" && frame.from === "group" && frame.group === POINTERS) {
+            if (frame.fromUserId && frame.fromUserId !== user) showPointer(frame.fromUserId, frame.data ?? {});
             return;
         }
         if (frame.type === "message" && frame.from === "server" && frame.data?.type === 103) {
@@ -493,6 +603,7 @@ async function joinSession(id: string) {
     isHost = session.you === session.hostUserId;
     IN = `s:${sessionID}:in`;
     OUT = `s:${sessionID}:out`;
+    POINTERS = `s:${sessionID}:pointers`;
     updateMembers(session);
     element("title-text").textContent = session.title || "teapartty";
     document.title = `${session.title || "Session"} - teapartty`;
@@ -511,6 +622,8 @@ async function joinSession(id: string) {
 
     let resizeTimer: number | undefined;
     window.addEventListener("resize", () => {
+        fitToWindow();
+        placePointers();
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(sendSize, 100);
     });
