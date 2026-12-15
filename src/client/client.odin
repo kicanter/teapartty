@@ -214,6 +214,17 @@ render :: proc(client: ^Client) {
     ghostty.terminal_get(client.term, .Cursor_X, &cursor_x)
     ghostty.terminal_get(client.term, .Cursor_Y, &cursor_y)
     ghostty.terminal_get(client.term, .Cursor_Visible, &cursor_visible)
+    cols, rows: u16
     ghostty.terminal_get(client.term, .Scrollback_Rows, &scrollback_rows)
-    shell_render(string(html[:length]), int(scrollback_rows) + int(cursor_y), int(cursor_x), cursor_visible)
+    ghostty.terminal_get(client.term, .Cols, &cols)
+    ghostty.terminal_get(client.term, .Rows, &rows)
+    shell_render(
+        string(html[:length]),
+        int(scrollback_rows) + int(cursor_y),
+        int(cursor_x),
+        cursor_visible,
+        int(cols),
+        int(rows),
+        int(scrollback_rows),
+    )
 }

@@ -8,8 +8,9 @@ foreign import shell "teapartty"
 foreign shell {
     // Sends a protocol message (JSON) to the session's `in` group.
     shell_send :: proc(json: string) ---
-    // Replaces the terminal's HTML. The cursor is at `cursor_row` (counting scrollback, 0-based) and `cursor_col`.
-    shell_render :: proc(html: string, cursor_row, cursor_col: int, cursor_visible: bool) ---
+    // Replaces the terminal's HTML. The cursor is at `cursor_row` (counting scrollback, 0-based) and `cursor_col`. The
+    // terminal is `cols` by `rows`, below `scrollback_rows` of history.
+    shell_render :: proc(html: string, cursor_row, cursor_col: int, cursor_visible: bool, cols, rows, scrollback_rows: int) ---
     // Control changed: `controller` may now type, under `epoch`.
     shell_control :: proc(controller: string, epoch: int, reason: int) ---
     // The daemon dropped our input with `seq` for `reason` (a `lib.Reject_Reason`).
