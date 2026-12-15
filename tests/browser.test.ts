@@ -244,3 +244,54 @@ test("sessions are invite-only until the host invites someone or turns on link s
     await stranger.reload();
     await waitForStatus(stranger, "kieran has control");
 });
+
+test("raised hands reach the host live, giving control lowers them, and removed members stay out", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran");
+    const harry = await join(stack, "harry", path);
+
+    // Harry raises his hand. Kieran's list shows it without reloading.
+    await harry.bringToFront();
+    await harry.click("#hand");
+    await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Lower hand");
+    await kieran.bringToFront();
+    await kieran.click("#share-toggle");
+    await kieran.waitForFunction(() => document.getElementById("member-list")!.textContent!.includes("hand raised"), { timeout: 10000 });
+
+    // Giving Harry control answers the hand.
+    const harryID = await kieran.$eval("#give-user", select =>
+        [...(select as HTMLSelectElement).options].find(option => option.textContent!.includes("harry"))!.value);
+    await kieran.select("#give-user", harryID);
+    await kieran.click("#give");
+    await waitForStatus(harry, "You have control");
+    await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Raise hand", { timeout: 10000 });
+
+    // Removing Harry disconnects him, gives control back, and keeps him out even with link sharing on.
+    await kieran.bringToFront();
+    await kieran.waitForFunction(() => [...document.querySelectorAll("#member-list li")].some(li => li.textContent!.includes("harry")));
+    await kieran.evaluate(() => {
+        const item = [...document.querySelectorAll("#member-list li")].find(li => li.textContent!.includes("harry"))!;
+        (item.querySelector("button") as HTMLButtonElement).click();
+    });
+    await harry.bringToFront();
+    await harry.waitForFunction(() => document.getElementById("message-text")?.textContent?.includes("removed"), { timeout: 15000 });
+    await waitForStatus(kieran, "You have control (controller left)");
+    const again = await signIn(stack, "harry", path);
+    await again.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("not invited"));
+});
+
+test("a dropped connection reconnects and catches up on what it missed", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran");
+    const harry = await join(stack, "harry", path);
+    const harryID = await kieran.evaluate(async (url: string) =>
+        (await (await fetch(url)).json()).members.find((m: { name: string }) => m.name === "harry").userId,
+        path.replace("/s/", "/api/v1/sessions/"));
+
+    // Cut Harry's connection the way a network drop would (he stays a member), and print while he's gone.
+    await fetch(`${stack.emulatorURL}/api/hubs/teapartty/users/${encodeURIComponent(harryID)}/:closeConnections`, { method: "POST" });
+    await typeLine(kieran, "echo while-harry-was-gone-$((4*4))");
+    await waitForScreen(kieran, "while-harry-was-gone-16");
+    await waitForScreen(harry, "while-harry-was-gone-16", 20000);
+    await waitForStatus(harry, "kieran has control");
+});

@@ -16,10 +16,11 @@ type Exports = {
     client_resize(cols: number, rows: number): void;
     client_control(op: number, length: number): void;
     client_retry(): void;
+    client_resync(): void;
     client_render(): void;
 };
 
-type Member = { userId: string; name: string; online: boolean };
+type Member = { userId: string; name: string; online: boolean; handRaised: boolean };
 type Invite = { provider: string; name: string };
 type SessionView = {
     id: string; title: string; status: string; hostUserId: string; you: string; members: Member[];
@@ -135,6 +136,9 @@ const imports = {
         },
         shell_control: (pointer: number, length: number, epoch: number, reason: number) => {
             const controller = readString(pointer, length);
+            currentController = controller;
+            // Given control: the raised hand has been answered.
+            if (controller === user && myHandRaised()) setHand(false);
             const who = controller === user ? "You have" : `${nameOf(controller)} has`;
             const why = CONTROL_REASONS[reason] ? ` (${CONTROL_REASONS[reason]})` : "";
             status.textContent = `${who} control${why}.${isHost ? " You're the host." : ""}`;
@@ -255,12 +259,16 @@ function showLobby(name: string) {
 }
 
 function updateMembers(session: SessionView) {
+    currentView = session;
     names = new Map(session.members.map(member => [member.userId, member.name]));
+    updateHandButton();
+    if (isHost) renderMemberList(session.members);
     const selected = giveUser.value;
     giveUser.replaceChildren(...session.members
         .filter(member => member.userId !== user)
         .map(member => new Option(
-            `${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.online ? "" : ", offline"}`, member.userId)));
+            `${member.handRaised ? "\u270b " : ""}${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.online ? "" : ", offline"}`,
+            member.userId)));
     if ([...giveUser.options].some(option => option.value === selected)) giveUser.value = selected;
 
     // Guests see when the session will end if the host doesn't come back.
@@ -273,6 +281,53 @@ function updateMembers(session: SessionView) {
         away.hidden = true;
     }
     if (session.invited) updateShare(session.linkSharing ?? false, session.invited);
+}
+
+// --- hands ---
+
+const myHandRaised = () => currentView?.members.find(member => member.userId === user)?.handRaised ?? false;
+
+function updateHandButton() {
+    const button = element("hand");
+    button.hidden = isHost;
+    button.textContent = myHandRaised() ? "Lower hand" : "Raise hand";
+}
+
+async function setHand(raised: boolean) {
+    await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised });
+}
+
+element("hand").addEventListener("click", () => setHand(!myHandRaised()));
+
+// The host's list of people, with whose hand is up and a way to remove someone.
+function renderMemberList(members: Member[]) {
+    element("member-list").replaceChildren(...members.map(member => {
+        const item = document.createElement("li");
+        const state = document.createElement("span");
+        state.className = "state";
+        state.textContent = [member.userId === user ? "you, host" : "", member.online ? "online" : "offline",
+            member.handRaised ? "\u270b hand raised" : "", member.userId === currentController ? "has control" : ""]
+            .filter(Boolean).join(", ");
+        item.append(providerBadge(providerOf(member.userId)), member.name, state);
+        if (member.userId !== user) {
+            const remove = document.createElement("button");
+            remove.textContent = "Remove";
+            remove.addEventListener("click", async () => {
+                if (!confirm(`Remove ${member.name}? They can't come back unless you invite them.`)) return;
+                const removed = await call("POST", `/api/v1/sessions/${sessionID}/remove`, { userId: member.userId });
+                if (removed.status === 200) updateMembers(removed.body);
+                else showNotice(removed.body.error ?? `Couldn't remove (${removed.status}).`);
+            });
+            item.append(remove);
+        }
+        return item;
+    }));
+}
+
+// The control plane's pushes: the member list changed.
+function applyPresence(presence: { users: Member[]; hostAwayEndsAt?: string }) {
+    if (!currentView) return;
+    updateMembers({ ...currentView, members: presence.users, hostAwayEndsAt: presence.hostAwayEndsAt });
 }
 
 // --- sharing (host only) ---
@@ -335,7 +390,7 @@ function setUpHostControls() {
     element("end").addEventListener("click", async () => {
         if (!confirm("End the session for everyone?")) return;
         const ended = await call("DELETE", `/api/v1/sessions/${sessionID}`);
-        if (ended.status === 204) showMessage("You ended the session.");
+        if (ended.status === 204) finish("You ended the session.");
         else showNotice(ended.body.error ?? `Couldn't end the session (${ended.status}).`);
     });
 }
@@ -348,6 +403,84 @@ element("copy-link").addEventListener("click", async () => {
 // --- start ---
 
 let started = false; // the screen has rendered at least once
+let currentView: SessionView | undefined;
+let currentController = "";
+
+let ended = false; // shown a final message, so don't reconnect
+
+// Opens the WebSocket. After a reconnect the screen may have missed output, so the client asks for a fresh snapshot.
+function connect(connectionUrl: string, reconnecting: boolean) {
+    socket = new WebSocket(connectionUrl, "json.webpubsub.azure.v1");
+    nextAckId = 1;
+    socket.addEventListener("open", () => {
+        socket.send(JSON.stringify({ type: "joinGroup", group: OUT, ackId: nextAckId++ }));
+    });
+    socket.addEventListener("message", event => {
+        const frame = JSON.parse(event.data);
+        if (frame.type === "ack" && frame.ackId === 1) {
+            if (!frame.success) {
+                status.textContent = `Couldn't join: ${frame.error?.message ?? "unknown error"}`;
+                return;
+            }
+            document.body.classList.remove("disconnected");
+            reconnectDelay = 1000;
+            if (reconnecting) {
+                wasm.client_resync();
+                refreshMembers();
+            } else {
+                wasm.client_init(pass(encoder.encode(user)), isHost ? 1 : 0);
+                screen.focus();
+            }
+            sendSize();
+            // Until a snapshot arrives, keep asking: the daemon may still be starting.
+            const retry = setInterval(() => {
+                if (started) clearInterval(retry);
+                else wasm.client_retry();
+            }, 2000);
+            return;
+        }
+        if (frame.type === "message" && frame.from === "server" && frame.data?.type === 103) {
+            applyPresence(frame.data);
+            return;
+        }
+        if (frame.type === "message" && frame.from === "group" && frame.group === OUT) {
+            const data = frame.data;
+            // A controller we don't know the name of yet.
+            if (data?.type === 102 && !names.has(data.controller)) refreshMembers();
+            wasm.client_message(pass(encoder.encode(JSON.stringify(data))));
+        }
+    });
+    socket.addEventListener("close", () => {
+        if (ended) return;
+        document.body.classList.add("disconnected");
+        status.textContent = "Disconnected. Reconnecting...";
+        setTimeout(reconnect, reconnectDelay);
+    });
+}
+
+let reconnectDelay = 1000;
+
+// Rejoins for a fresh connection URL, unless the session ended or we were removed.
+async function reconnect() {
+    const joined = await call("POST", `/api/v1/sessions/${sessionID}/join`).catch(() => ({ status: 0, body: {} as any }));
+    if (joined.status === 200) {
+        connect(joined.body.connectionUrl, true);
+        return;
+    }
+    if (joined.status === 410 || joined.status === 404) return finish("This session has ended.");
+    if (joined.status === 403) return finish(joined.body.error?.startsWith("you're not invited")
+        ? "You were removed from this session." : joined.body.error ?? "You can't rejoin this session.");
+    // The API or network is down: try again, backing off up to 30 seconds.
+    reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    status.textContent = `Disconnected. Reconnecting in ${Math.round(reconnectDelay / 1000)} s...`;
+    setTimeout(reconnect, reconnectDelay);
+}
+
+function finish(message: string) {
+    ended = true;
+    socket?.close();
+    showMessage(message);
+}
 
 async function joinSession(id: string) {
     const joined = await call("POST", `/api/v1/sessions/${id}/join`);
@@ -366,46 +499,15 @@ async function joinSession(id: string) {
     show("session");
     setUpHostControls();
     updateMembers(session);
-    // Members and the host's presence change on their own, so keep them fresh.
-    setInterval(refreshMembers, 30000);
+    // Presence is pushed, so this is only a backstop for a missed push.
+    setInterval(refreshMembers, 60000);
 
     const { instance } = await WebAssembly.instantiateStreaming(fetch("/teapartty.wasm"), imports);
     wasm = instance.exports as unknown as Exports;
     wasm._start();
 
     status.textContent = session.status === "starting" ? "Starting the session..." : "Connecting...";
-    socket = new WebSocket(joined.body.connectionUrl, "json.webpubsub.azure.v1");
-    socket.addEventListener("open", () => {
-        socket.send(JSON.stringify({ type: "joinGroup", group: OUT, ackId: nextAckId++ }));
-    });
-    socket.addEventListener("message", event => {
-        const frame = JSON.parse(event.data);
-        if (frame.type === "ack" && frame.ackId === 1) {
-            if (!frame.success) {
-                status.textContent = `Couldn't join: ${frame.error?.message ?? "unknown error"}`;
-                return;
-            }
-            wasm.client_init(pass(encoder.encode(user)), isHost ? 1 : 0);
-            sendSize();
-            screen.focus();
-            // Until the first snapshot arrives, keep asking: the daemon may still be starting.
-            const retry = setInterval(() => {
-                if (started) clearInterval(retry);
-                else wasm.client_retry();
-            }, 2000);
-            return;
-        }
-        if (frame.type === "message" && frame.from === "group" && frame.group === OUT) {
-            // A new member's name, before they show up in the control status.
-            const data = frame.data;
-            if (data?.type === 102 && !names.has(data.controller)) refreshMembers();
-            wasm.client_message(pass(encoder.encode(JSON.stringify(data))));
-        }
-    });
-    socket.addEventListener("close", () => {
-        status.textContent = "Disconnected. The session may have ended.";
-        document.body.classList.add("disconnected");
-    });
+    connect(joined.body.connectionUrl, false);
 
     let resizeTimer: number | undefined;
     window.addEventListener("resize", () => {

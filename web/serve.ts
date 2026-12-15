@@ -68,12 +68,13 @@ function auth(request: IncomingMessage, response: ServerResponse, url: URL) {
     }
     const redirect = localPath(url.searchParams.get("post_login_redirect_uri"));
     const name = (url.searchParams.get("name") ?? "").trim();
-    if (!/^[A-Za-z0-9 ._-]{1,32}$/.test(name)) {
+    // Like a GitHub username or an email: no spaces, so it can be invited.
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(name)) {
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html>
 <meta charset="utf-8"><title>Dev sign-in</title>
 <form style="font: 16px system-ui; margin: 4em auto; max-width: 24em">
   <p>Local dev sign-in (${escapeHTML(provider)}). Pick any name. There's no password, so this only runs on loopback.</p>
-  <input name="name" autofocus required maxlength="32" pattern="[A-Za-z0-9 ._\\-]+" placeholder="your name">
+  <input name="name" autofocus required maxlength="64" pattern="[A-Za-z0-9._@\\-]+" placeholder="your name (no spaces)">
   <input type="hidden" name="post_login_redirect_uri" value="${escapeHTML(redirect)}">
   <button>Sign in</button>
 </form>`);

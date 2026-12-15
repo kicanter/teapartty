@@ -43,9 +43,12 @@
                 <button id="share-toggle">Share</button>
                 <button id="end">End session</button>
             </span>
+            <button id="hand" hidden>Raise hand</button>
             <button id="copy-link">Copy link</button>
         </header>
         <section id="share" hidden>
+            <p>People:</p>
+            <ul id="member-list"></ul>
             <label><input type="checkbox" id="link-sharing"> Anyone signed in who has the link can join</label>
             <p>Invited (they can join without link sharing):</p>
             <ul id="invite-list"></ul>
