@@ -76,6 +76,8 @@ func (f *fakeSandboxes) list(ctx context.Context) ([]sandboxInfo, error) {
 
 type testAPI struct {
 	t         *testing.T
+	server    *server
+	clock     time.Time
 	handler   http.Handler
 	store     *memoryStore
 	realtime  *fakeRealtime
@@ -84,8 +86,11 @@ type testAPI struct {
 
 func newTestAPI(t *testing.T, events eventAuth) *testAPI {
 	api := &testAPI{t: t, store: newMemoryStore(), realtime: &fakeRealtime{}, sandboxes: &fakeSandboxes{finished: map[string]bool{}}}
+	api.clock = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	s := &server{store: api.store, realtime: api.realtime, sandboxes: api.sandboxes, events: events,
-		webPubSubOrigin: "teapartty.webpubsub.azure.com", log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		webPubSubOrigin: "teapartty.webpubsub.azure.com", log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		now: func() time.Time { return api.clock }}
+	api.server = s
 	api.handler = s.routes()
 	return api
 }
@@ -110,9 +115,14 @@ func (api *testAPI) call(method, path, user string, body string) (int, map[strin
 }
 
 func (api *testAPI) event(name, userID string, headers map[string]string) int {
+	return api.connectionEvent(name, userID, "connection-1", headers)
+}
+
+func (api *testAPI) connectionEvent(name, userID, connection string, headers map[string]string) int {
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/events/"+name, strings.NewReader(`{}`))
 	request.Header.Set("ce-eventName", name)
 	request.Header.Set("ce-userId", userID)
+	request.Header.Set("ce-connectionId", connection)
 	for key, value := range headers {
 		request.Header.Set(key, value)
 	}
@@ -144,9 +154,15 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("daemon config %+v", started)
 	}
 
-	// A non-member can't read it, but can join, which returns their session-scoped id and URL.
+	// A non-member can't read it, and isn't invited, so can't join until the host turns on link sharing.
 	if status, _ := api.call("GET", "/api/v1/sessions/"+id, "aad/222", ""); status != http.StatusForbidden {
 		t.Fatalf("non-member get: %d", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "aad/222", ""); status != http.StatusForbidden {
+		t.Fatalf("uninvited join: %d", status)
+	}
+	if status, _ := api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/111", `{"linkSharing":true}`); status != http.StatusOK {
+		t.Fatalf("turning on link sharing: %d", status)
 	}
 	status, joined := api.call("POST", "/api/v1/sessions/"+id+"/join", "aad/222", "")
 	if status != http.StatusOK {
@@ -231,8 +247,7 @@ func TestDaemonDisconnectAndCleanupEndSessions(t *testing.T) {
 
 	// Cleanup ends a session whose daemon finished without disconnecting cleanly.
 	api.sandboxes.finished[secondID] = true
-	s := &server{store: api.store, realtime: api.realtime, sandboxes: api.sandboxes, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	s.cleanup(context.Background())
+	api.server.cleanup(context.Background())
 	if current, _ := api.store.read(context.Background(), secondID); current.Status != statusEnded {
 		t.Fatalf("status after cleanup: %s", current.Status)
 	}
@@ -323,5 +338,112 @@ func TestEventsAbuseProtection(t *testing.T) {
 		if recorder.Code != want || (want == http.StatusOK) != (recorder.Header().Get("WebHook-Allowed-Origin") == origin) {
 			t.Errorf("origin %s: %d %q", origin, recorder.Code, recorder.Header().Get("WebHook-Allowed-Origin"))
 		}
+	}
+}
+
+func TestInvitesAndLinkSharing(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	_, created := api.call("POST", "/api/v1/sessions", "github/1", "")
+	id := created["id"].(string)
+	access := "/api/v1/sessions/" + id + "/access"
+	join := "/api/v1/sessions/" + id + "/join"
+
+	// The test principal's name is "<id> name", so invite by that.
+	if status, _ := api.call("PUT", access, "github/2", `{"invited":[{"provider":"github","name":"x"}]}`); status != http.StatusForbidden {
+		t.Fatalf("non-host changing access: %d", status)
+	}
+	for _, bad := range []string{`[{"provider":"myspace","name":"x"}]`, `[{"provider":"github","name":"has space"}]`, `[{"provider":"github","name":""}]`} {
+		if status, body := api.call("PUT", access, "github/1", `{"invited":`+bad+`}`); status != http.StatusBadRequest {
+			t.Fatalf("bad invite %s: %d %v", bad, status, body)
+		}
+	}
+	status, body := api.call("PUT", access, "github/1",
+		`{"invited":[{"provider":"github","name":"Harry"},{"provider":"github","name":"harry"},{"provider":"aad","name":"kieran@example.com"}]}`)
+	if status != http.StatusOK || len(body["invited"].([]any)) != 2 || body["linkSharing"] != false {
+		t.Fatalf("set invites: %d %v", status, body)
+	}
+
+	// An invite matches that provider's user with that name (case-insensitively), never another provider's.
+	join2 := func(provider, name string) int {
+		request := httptest.NewRequest("POST", join, nil)
+		request.Header.Set("x-ms-client-principal", principalHeader(provider, strings.ToLower(name)+"-id", name))
+		recorder := httptest.NewRecorder()
+		api.handler.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := join2("github", "HARRY"); code != http.StatusOK {
+		t.Fatalf("invited github user: %d", code)
+	}
+	if code := join2("aad", "harry"); code != http.StatusForbidden {
+		t.Fatalf("same name on another provider: %d", code)
+	}
+	if code := join2("aad", "kieran@example.com"); code != http.StatusOK {
+		t.Fatalf("invited microsoft user: %d", code)
+	}
+	if code := join2("github", "stranger"); code != http.StatusForbidden {
+		t.Fatalf("stranger: %d", code)
+	}
+
+	// Removing an invite doesn't remove a member, and link sharing lets anyone in.
+	api.call("PUT", access, "github/1", `{"invited":[]}`)
+	if code := join2("github", "harry"); code != http.StatusOK {
+		t.Fatalf("existing member after uninvite: %d", code)
+	}
+	api.call("PUT", access, "github/1", `{"linkSharing":true}`)
+	if code := join2("github", "stranger"); code != http.StatusOK {
+		t.Fatalf("link sharing: %d", code)
+	}
+	// Only the host sees the access settings.
+	if _, seen := api.call("GET", "/api/v1/sessions/"+id, "github/1", ""); seen["linkSharing"] != true {
+		t.Fatalf("host view %v", seen)
+	}
+}
+
+func TestTabsAndHostAway(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	_, created := api.call("POST", "/api/v1/sessions", "github/1", "")
+	id := created["id"].(string)
+	api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/1", `{"linkSharing":true}`)
+	api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", "")
+	api.event("connected", id+"/daemon", nil)
+
+	// A guest with two tabs: closing one isn't leaving, closing both is.
+	guest := id + "/github/2"
+	api.connectionEvent("connected", guest, "tab-1", nil)
+	api.connectionEvent("connected", guest, "tab-2", nil)
+	api.connectionEvent("disconnected", guest, "tab-1", nil)
+	if len(api.realtime.sent) != 0 {
+		t.Fatalf("closing one of two tabs sent %v", api.realtime.sent)
+	}
+	api.connectionEvent("disconnected", guest, "tab-2", nil)
+	if len(api.realtime.sent) != 1 {
+		t.Fatalf("closing the last tab sent %v", api.realtime.sent)
+	}
+
+	// The host leaving starts the grace period, and coming back ends it.
+	hostID := id + "/github/1"
+	api.connectionEvent("connected", hostID, "host-tab", nil)
+	api.connectionEvent("disconnected", hostID, "host-tab", nil)
+	if _, seen := api.call("GET", "/api/v1/sessions/"+id, "github/2", ""); seen["hostAwayEndsAt"] == nil {
+		t.Fatalf("no host away time: %v", seen)
+	}
+	api.connectionEvent("connected", hostID, "host-tab-2", nil)
+	api.clock = api.clock.Add(hostAwayGrace + time.Minute)
+	api.server.cleanup(context.Background())
+	if s, _ := api.store.read(context.Background(), id); s.Status == statusEnded || s.HostAwaySince != nil {
+		t.Fatalf("a returning host's session ended or stayed away: %s", s.Status)
+	}
+
+	// Away longer than the grace period ends it.
+	api.connectionEvent("disconnected", hostID, "host-tab-2", nil)
+	api.clock = api.clock.Add(hostAwayGrace - time.Minute)
+	api.server.cleanup(context.Background())
+	if s, _ := api.store.read(context.Background(), id); s.Status == statusEnded {
+		t.Fatalf("ended before the grace period")
+	}
+	api.clock = api.clock.Add(2 * time.Minute)
+	api.server.cleanup(context.Background())
+	if s, _ := api.store.read(context.Background(), id); s.Status != statusEnded {
+		t.Fatalf("host away too long but status %s", s.Status)
 	}
 }

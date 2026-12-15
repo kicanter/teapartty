@@ -15,7 +15,8 @@ import (
 //	POST   /api/v1/sessions             create a session and start its daemon (the caller is the host)
 //	GET    /api/v1/sessions/{id}        a session's details, for its members
 //	DELETE /api/v1/sessions/{id}        end a session, host only
-//	POST   /api/v1/sessions/{id}/join   become a member and get a Web PubSub connection URL
+//	POST   /api/v1/sessions/{id}/join   become a member (if invited, or link sharing is on) and get a connection URL
+//	PUT    /api/v1/sessions/{id}/access who may join (invites, link sharing), host only (see access.go)
 //	POST   /api/v1/events/{event}       Web PubSub's connected and disconnected events (see events.go)
 type server struct {
 	store           store
@@ -24,6 +25,7 @@ type server struct {
 	events          eventAuth
 	webPubSubOrigin string // the host Web PubSub's event requests say they come from
 	log             *slog.Logger
+	now             func() time.Time // time.Now, except in tests
 }
 
 const (
@@ -43,6 +45,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.signedIn(s.deleteSession))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/join", s.signedIn(s.joinSession))
+	mux.HandleFunc("PUT /api/v1/sessions/{id}/access", s.signedIn(s.setAccess))
 	mux.HandleFunc("OPTIONS /api/v1/events/{event}", s.eventsOptions)
 	mux.HandleFunc("POST /api/v1/events/{event}", s.event)
 	// The Functions host invokes the cleanup timer as a POST to the function's name.
@@ -81,6 +84,11 @@ type sessionView struct {
 	HostUserID string       `json:"hostUserId"`
 	You        string       `json:"you"`
 	Members    []memberView `json:"members"`
+	// When the session ends unless the host comes back.
+	HostAwayEndsAt *time.Time `json:"hostAwayEndsAt,omitempty"`
+	// Only for the host.
+	LinkSharing *bool     `json:"linkSharing,omitempty"`
+	Invited     *[]invite `json:"invited,omitempty"`
 }
 
 type memberView struct {
@@ -89,12 +97,20 @@ type memberView struct {
 	Online bool   `json:"online"`
 }
 
-func view(s *session, caller principal) sessionView {
+func view(s *session, caller principal, now time.Time) sessionView {
 	host, _ := parseUserID(s.HostUserID)
 	result := sessionView{ID: s.ID, Title: s.Title, Status: s.Status, HostUserID: host.scoped(s.ID), You: caller.user.scoped(s.ID)}
 	for _, m := range s.Members {
 		user, _ := parseUserID(m.UserID)
 		result.Members = append(result.Members, memberView{UserID: user.scoped(s.ID), Name: m.Name, Online: m.Online})
+	}
+	if s.HostAwaySince != nil {
+		ends := s.HostAwaySince.Add(hostAwayGrace)
+		result.HostAwayEndsAt = &ends
+	}
+	if s.HostUserID == caller.user.String() {
+		invited := append([]invite{}, s.Invited...)
+		result.LinkSharing, result.Invited = &s.LinkSharing, &invited
 	}
 	return result
 }
@@ -125,11 +141,11 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	created := &session{
 		ID: newSessionID(), Title: title, HostUserID: caller.user.String(), Status: statusStarting,
 		Members:   []member{{UserID: caller.user.String(), Name: caller.name, JoinedAt: now}},
-		CreatedAt: now, TTL: int((sessionLifetime + endedRetention) / time.Second),
+		CreatedAt: now, TTL: int((sessionLifetime + endedRetention) / time.Second), Invited: []invite{},
 	}
 	if err := s.store.create(ctx, created); err != nil {
 		s.fail(writer, "creating a session", err)
@@ -176,7 +192,7 @@ func (s *server) getSession(writer http.ResponseWriter, request *http.Request, c
 		writeError(writer, http.StatusForbidden, "join the session first")
 		return
 	}
-	writeJSON(writer, http.StatusOK, view(current, caller))
+	writeJSON(writer, http.StatusOK, view(current, caller, s.now()))
 }
 
 func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, caller principal) {
@@ -188,6 +204,12 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 		writeError(writer, http.StatusGone, "the session has ended")
 		return
 	}
+	if !current.mayJoin(caller) {
+		writeJSON(writer, http.StatusForbidden, map[string]string{
+			"error": "you're not invited to this session. Ask the host to invite " + caller.name + ", or to turn on link sharing.",
+		})
+		return
+	}
 	ctx := request.Context()
 	current, err := s.store.update(ctx, current.ID, func(stored *session) bool {
 		if existing := stored.member(caller.user); existing != nil {
@@ -197,7 +219,7 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 			existing.Name = caller.name
 			return true
 		}
-		stored.Members = append(stored.Members, member{UserID: caller.user.String(), Name: caller.name, JoinedAt: time.Now().UTC()})
+		stored.Members = append(stored.Members, member{UserID: caller.user.String(), Name: caller.name, JoinedAt: s.now().UTC()})
 		return true
 	})
 	if err != nil {
@@ -209,7 +231,7 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 		s.fail(writer, "minting a connection URL", err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"connectionUrl": connectionURL, "session": view(current, caller)})
+	writeJSON(writer, http.StatusOK, map[string]any{"connectionUrl": connectionURL, "session": view(current, caller, s.now())})
 }
 
 func (s *server) deleteSession(writer http.ResponseWriter, request *http.Request, caller principal) {

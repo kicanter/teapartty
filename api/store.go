@@ -17,13 +17,20 @@ type session struct {
 	Members    []member  `json:"members"`
 	CreatedAt  time.Time `json:"createdAt"`
 	TTL        int       `json:"ttl"` // seconds until Cosmos DB deletes the document
+	// Who may join besides members: invited people, or with link sharing on, anyone signed in with the link.
+	Invited     []invite `json:"invited"`
+	LinkSharing bool     `json:"linkSharing"`
+	// When the host's last connection closed. The session ends if they're away for hostAwayGrace.
+	HostAwaySince *time.Time `json:"hostAwaySince,omitempty"`
 }
 
 type member struct {
 	UserID   string    `json:"userId"` // unscoped
 	Name     string    `json:"name"`
-	Online   bool      `json:"online"`
+	Online   bool      `json:"online"` // has at least one connection
 	JoinedAt time.Time `json:"joinedAt"`
+	// Their open Web PubSub connections (one per tab), so closing one tab of several doesn't count as leaving.
+	Connections []string `json:"connections,omitempty"`
 }
 
 const (
@@ -32,6 +39,7 @@ const (
 	statusEnded    = "ended"
 
 	sessionLifetime = 4 * time.Hour
+	hostAwayGrace   = 10 * time.Minute
 	// How long an ended session's document stays readable, so its page can say it ended.
 	endedRetention = 10 * time.Minute
 )
@@ -48,8 +56,10 @@ func (s *session) member(user userID) *member {
 func (s *session) end() {
 	s.Status = statusEnded
 	s.TTL = int(endedRetention / time.Second)
+	s.HostAwaySince = nil
 	for i := range s.Members {
 		s.Members[i].Online = false
+		s.Members[i].Connections = nil
 	}
 }
 
@@ -90,6 +100,14 @@ func newMemoryStore() *memoryStore { return &memoryStore{sessions: map[string]*s
 func clone(s *session) *session {
 	copied := *s
 	copied.Members = slices.Clone(s.Members)
+	for i := range copied.Members {
+		copied.Members[i].Connections = slices.Clone(s.Members[i].Connections)
+	}
+	copied.Invited = slices.Clone(s.Invited)
+	if s.HostAwaySince != nil {
+		since := *s.HostAwaySince
+		copied.HostAwaySince = &since
+	}
 	return &copied
 }
 

@@ -116,6 +116,7 @@ func azureServer(log *slog.Logger) (*server, error) {
 		events:          &entraEventAuth{tenantID: config["TENANT_ID"], audience: config["EVENTS_AUDIENCE"], callerObjectID: config["EVENTS_CALLER_OBJECT_ID"], keys: newEntraKeys(config["TENANT_ID"], client)},
 		webPubSubOrigin: endpoint.Host,
 		log:             log,
+		now:             time.Now,
 	}, nil
 }
 
@@ -133,5 +134,6 @@ func localServer(log *slog.Logger) (*server, error) {
 		events:          localEventAuth{},
 		webPubSubOrigin: emulatorAddress.Host,
 		log:             log,
+		now:             time.Now,
 	}, nil
 }

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 )
 
 // Ends sessions that are over but still have a daemon running: the daemon exited (its container finished), the
-// session hit its lifetime, its daemon never connected, or it ended without its sandbox being stopped. Runs on a timer
-// (the `cleanup` function in Azure, a goroutine locally).
+// session hit its lifetime, its daemon never connected, the host has been away too long, or it ended without its
+// sandbox being stopped. Runs on a timer
+// (the `cleanup` function in Azure, every minute, and a goroutine locally).
 func (s *server) cleanup(ctx context.Context) {
 	sandboxes, err := s.sandboxes.list(ctx)
 	if err != nil {
@@ -29,10 +29,12 @@ func (s *server) cleanup(ctx context.Context) {
 			reason = "session ended"
 		case sandbox.finished:
 			reason = "daemon exited"
-		case time.Since(current.CreatedAt) > sessionLifetime:
+		case s.now().Sub(current.CreatedAt) > sessionLifetime:
 			reason = "lifetime reached"
-		case current.Status == statusStarting && time.Since(current.CreatedAt) > startTimeout:
+		case current.Status == statusStarting && s.now().Sub(current.CreatedAt) > startTimeout:
 			reason = "daemon never connected"
+		case current.HostAwaySince != nil && s.now().Sub(*current.HostAwaySince) > hostAwayGrace:
+			reason = "host away too long"
 		default:
 			continue
 		}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -161,11 +162,12 @@ func (s *server) event(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	ctx := request.Context()
+	connection := request.Header.Get("ce-connectionId")
 	switch event {
 	case "connected":
-		err = s.connected(ctx, who)
+		err = s.connected(ctx, who, connection)
 	case "disconnected":
-		err = s.disconnected(ctx, who)
+		err = s.disconnected(ctx, who, connection)
 	}
 	if err != nil && !errors.Is(err, errNotFound) {
 		s.log.Error("handling an event", "event", event, "user", request.Header.Get("ce-userId"), "error", err)
@@ -175,7 +177,7 @@ func (s *server) event(writer http.ResponseWriter, request *http.Request) {
 	writer.WriteHeader(http.StatusOK)
 }
 
-func (s *server) connected(ctx context.Context, who scopedID) error {
+func (s *server) connected(ctx context.Context, who scopedID, connection string) error {
 	_, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
 		if stored.Status == statusEnded {
 			return false
@@ -188,29 +190,46 @@ func (s *server) connected(ctx context.Context, who scopedID) error {
 			return true
 		}
 		member := stored.member(who.user)
-		if member == nil || member.Online {
+		if member == nil || slices.Contains(member.Connections, connection) {
 			return false
 		}
+		member.Connections = append(member.Connections, connection)
 		member.Online = true
+		if stored.HostUserID == who.user.String() {
+			stored.HostAwaySince = nil
+		}
 		return true
 	})
 	return err
 }
 
-func (s *server) disconnected(ctx context.Context, who scopedID) error {
+func (s *server) disconnected(ctx context.Context, who scopedID, connection string) error {
 	if who.isDaemon {
 		// The daemon exits when the shell does, which ends the session.
 		slog.Info("daemon disconnected, ending the session", "session", who.sessionID)
 		return s.endSession(ctx, who.sessionID)
 	}
+	left := false
 	if _, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {
 		member := stored.member(who.user)
-		if member == nil || !member.Online {
+		left = false
+		if member == nil || !slices.Contains(member.Connections, connection) {
 			return false
 		}
+		member.Connections = slices.DeleteFunc(member.Connections, func(other string) bool { return other == connection })
+		// Still connected from another tab: they haven't left.
+		if len(member.Connections) > 0 {
+			return true
+		}
 		member.Online = false
+		left = true
+		if stored.HostUserID == who.user.String() && stored.Status != statusEnded {
+			now := s.now().UTC()
+			stored.HostAwaySince = &now
+			slog.Info("host away", "session", who.sessionID)
+		}
 		return true
-	}); err != nil {
+	}); err != nil || !left {
 		return err
 	}
 	// The daemon takes control back if this user had it. It trusts User_Left only from the server.
