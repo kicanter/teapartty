@@ -86,6 +86,29 @@ client_control :: proc "c" (op: int, length: int) {
     send(lib.Control_Request{op = lib.Control_Op(op), user_id = string(buffer[:length])})
 }
 
+// The page draws the cells itself (see cells.odin) instead of showing HTML.
+@(export)
+client_use_cells :: proc "c" (enabled: bool) {
+    context = odin_context
+    client.cells.enabled = enabled
+    client.dirty = true
+}
+
+// Draw again even though the terminal didn't change (the cursor's color or the focus did).
+@(export)
+client_redraw :: proc "c" () {
+    context = odin_context
+    client.dirty = true
+}
+
+// The wheel scrolled this viewer's history by `rows` (up if negative).
+@(export)
+client_scroll :: proc "c" (rows: int) {
+    context = odin_context
+    defer free_all(context.temp_allocator)
+    scroll(&client, rows)
+}
+
 // The page reconnected (a new WebSocket), so the screen may be out of date.
 @(export)
 client_resync :: proc "c" () {

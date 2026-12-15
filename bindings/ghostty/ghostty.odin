@@ -37,6 +37,13 @@ Snapshot_Decoder :: distinct rawptr
 Key_Encoder :: distinct rawptr
 Key_Event :: distinct rawptr
 
+// What a renderer reads: a copy of the terminal's viewport, updated from the terminal once per frame.
+Render_State :: distinct rawptr
+Row_Iterator :: distinct rawptr
+Row_Cells :: distinct rawptr
+// A cell, packed; read with cell_get.
+Cell :: distinct u64
+
 // A physical key, numbered like libghostty's GhosttyKey (which follows the W3C KeyboardEvent.code names).
 Key :: distinct c.int
 
@@ -79,7 +86,122 @@ Terminal_Data :: enum c.int {
     Cursor_X        = 3, // out: ^u16, 0-based column
     Cursor_Y        = 4, // out: ^u16, 0-based row within the active area
     Cursor_Visible  = 7, // out: ^bool (DEC mode 25)
+    Scrollbar       = 9, // out: ^Scrollbar
     Scrollback_Rows = 15, // out: ^c.size_t, rows above the active area
+}
+
+// Where the viewport is in the scrollable area (the scrollback and the active area), in rows.
+Scrollbar :: struct {
+    total:  u64,
+    offset: u64, // of the viewport's top row
+    len:    u64, // rows in the viewport
+}
+
+Scroll_Viewport_Tag :: enum c.int {
+    Top    = 0,
+    Bottom = 1, // the active area
+    Delta  = 2, // up is negative
+}
+
+Scroll_Viewport :: struct {
+    tag:   Scroll_Viewport_Tag,
+    value: struct #raw_union {
+        delta:    int,
+        _padding: [2]u64,
+    },
+}
+
+Color_Rgb :: struct {
+    r, g, b: u8,
+}
+
+Render_State_Data :: enum c.int {
+    Cols         = 1, // out: ^u16
+    Rows         = 2, // out: ^u16
+    Row_Iterator = 4, // out: ^Row_Iterator, populates one made with row_iterator_new
+    Cursor       = 18, // out: ^Render_State_Cursor
+}
+
+Cursor_Style :: enum c.int {
+    Bar          = 0,
+    Block        = 1,
+    Underline    = 2,
+    Block_Hollow = 3,
+}
+
+// A sized struct: set `size` to size_of(Render_State_Cursor) before reading it.
+Render_State_Cursor :: struct {
+    size:               c.size_t,
+    viewport_has_value: bool, // false when the cursor is outside the viewport (scrolled away)
+    viewport_x:         u16,
+    viewport_y:         u16,
+    wide_tail:          bool,
+    visible:            bool,
+    blinking:           bool,
+    password_input:     bool,
+    visual_style:       Cursor_Style,
+}
+
+Row_Data :: enum c.int {
+    Cells = 3, // out: ^Row_Cells, populates one made with row_cells_new
+}
+
+Row_Cells_Data :: enum c.int {
+    Raw            = 1, // out: ^Cell
+    Style          = 2, // out: ^Style
+    Bg_Color       = 5, // out: ^Color_Rgb, No_Value when the cell has the default background
+    Fg_Color       = 6, // out: ^Color_Rgb, No_Value when the cell has the default foreground
+    Has_Styling    = 8, // out: ^bool
+    Graphemes_Utf8 = 9, // out: ^Buffer
+}
+
+// Bytes written into a buffer the caller owns.
+Buffer :: struct {
+    ptr: [^]u8,
+    cap: c.size_t,
+    len: c.size_t,
+}
+
+Style_Color :: struct {
+    tag:   u8,
+    value: struct #raw_union {
+        palette: u8,
+        rgb:     Color_Rgb,
+    },
+}
+
+Style_Flag :: enum u16 {
+    Bold          = 0,
+    Italic        = 1,
+    Faint         = 2,
+    Blink         = 3,
+    Inverse       = 4,
+    Invisible     = 5,
+    Strikethrough = 6,
+    Overline      = 7,
+    // Bits 8 to 10 hold the underline style (0 is none).
+}
+Style_Flags :: bit_set[Style_Flag;u16]
+STYLE_UNDERLINE_SHIFT :: 8
+STYLE_UNDERLINE_MASK :: u16(0x7) << STYLE_UNDERLINE_SHIFT
+
+Style :: struct {
+    fg_color:        Style_Color,
+    bg_color:        Style_Color,
+    underline_color: Style_Color,
+    flags:           u16, // Style_Flags plus the underline style
+    reserved:        u16,
+}
+
+Cell_Data :: enum c.int {
+    Wide = 3, // out: ^Cell_Wide
+}
+
+Cell_Wide :: enum c.int {
+    Narrow      = 0,
+    Wide        = 1, // the first of a two-cell character
+    Spacer_Tail = 2, // the second cell of a wide character
+    Spacer_Head = 3, // the end of a row whose wide character wrapped to the next
 }
 
 Formatter_Option :: enum c.int {
@@ -150,6 +272,22 @@ foreign ghostty_vt {
     // The event borrows the text: it must stay valid until the event is encoded.
     key_event_set_utf8 :: proc(event: Key_Event, utf8: String) -> Result ---
     key_event_set_unshifted_codepoint :: proc(event: Key_Event, codepoint: u32) -> Result ---
+
+    terminal_scroll_viewport :: proc(terminal: Terminal, behavior: Scroll_Viewport) -> Result ---
+
+    render_state_new :: proc(allocator: ^Allocator, state: ^Render_State) -> Result ---
+    render_state_free :: proc(state: Render_State) ---
+    render_state_update :: proc(state: Render_State, terminal: Terminal) -> Result ---
+    render_state_get :: proc(state: Render_State, data: Render_State_Data, out: rawptr) -> Result ---
+    render_state_row_iterator_new :: proc(allocator: ^Allocator, iterator: ^Row_Iterator) -> Result ---
+    render_state_row_iterator_free :: proc(iterator: Row_Iterator) ---
+    render_state_row_iterator_next :: proc(iterator: Row_Iterator) -> bool ---
+    render_state_row_get :: proc(iterator: Row_Iterator, data: Row_Data, out: rawptr) -> Result ---
+    render_state_row_cells_new :: proc(allocator: ^Allocator, cells: ^Row_Cells) -> Result ---
+    render_state_row_cells_next :: proc(cells: Row_Cells) -> bool ---
+    render_state_row_cells_get :: proc(cells: Row_Cells, data: Row_Cells_Data, out: rawptr) -> Result ---
+    render_state_row_cells_free :: proc(cells: Row_Cells) ---
+    cell_get :: proc(cell: Cell, data: Cell_Data, out: rawptr) -> Result ---
 
     free :: proc(allocator: ^Allocator, ptr: [^]u8, len: c.size_t) ---
 }

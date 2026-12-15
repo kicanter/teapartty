@@ -36,6 +36,7 @@ Client :: struct {
     dirty:      bool, // `term` changed since the last render
     keys:       ghostty.Key_Encoder,
     key_event:  ghostty.Key_Event, // reused for every key press
+    cells:      Cells,
 }
 
 // Send message to daemon.
@@ -189,6 +190,7 @@ apply_snapshot :: proc(client: ^Client, seq: u64, bytes: []u8) {
 
 // Sends keystrokes (already terminal bytes). The daemon decides whether they reach the shell.
 send_input :: proc(client: ^Client, bytes: []u8) {
+    scroll_to_bottom(client)
     client.input_seq += 1
     encoded := base64.encode(bytes, allocator = context.temp_allocator)
     send(lib.Input{epoch = client.epoch, seq = client.input_seq, base64 = encoded})
@@ -232,6 +234,10 @@ send_resize :: proc(client: ^Client, cols, rows: u16) {
 render :: proc(client: ^Client) {
     if !client.dirty || client.term == nil {return}
     client.dirty = false
+    if client.cells.enabled {
+        render_cells(client)
+        return
+    }
 
     html: [^]u8
     length: c.size_t
