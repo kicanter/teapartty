@@ -43,6 +43,7 @@ Out_Message_Type :: enum u8 {
     Presence      = 103,
     Reject        = 104,
     Upload_Result = 105,
+    Session_Ended = 106,
 }
 
 // Common to every message on `in`.
@@ -196,6 +197,23 @@ Upload_Result :: struct {
     error:   string `json:"error,omitempty"`,
 }
 
+// Why a session ended.
+Session_End_Reason :: enum u8 {
+    Invalid       = 0,
+    By_Host       = 1,
+    Shell_Exited  = 2,
+    Lifetime      = 3, // it ran for the longest a session may
+    Host_Away     = 4, // the host was gone past the grace period
+    Never_Started = 5,
+    Other         = 6,
+}
+
+// The session is over. Sent by the control plane (not the daemon) as soon as it ends, before its sandbox stops.
+Session_Ended :: struct {
+    using _: Out_Header,
+    reason:  Session_End_Reason,
+}
+
 // Reads `version` and `type` (`Header` is In_Header or Out_Header) to pick the struct to decode the message into.
 decode_header :: proc(
     $Header: typeid,
@@ -243,6 +261,8 @@ out_message_type :: proc($T: typeid) -> Out_Message_Type {
         return .Reject
     } else when T == Upload_Result {
         return .Upload_Result
+    } else when T == Session_Ended {
+        return .Session_Ended
     } else {
         #panic("not a message sent on `out`")
     }
