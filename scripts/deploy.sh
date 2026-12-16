@@ -14,9 +14,33 @@ output() { terraform -chdir=infra output -raw "$1"; }
 
 if [[ $what == all || $what == api ]]; then
     [[ -f build/api.zip ]] || { echo "error: build/api.zip is missing, run make api-package" >&2; exit 1; }
-    echo "Deploying the control plane to $(output function_app)..."
-    az functionapp deployment source config-zip --subscription "$(output subscription_id)" \
-        --resource-group "$(output resource_group)" --name "$(output function_app)" --src build/api.zip
+    app="$(output function_app)"
+    azure=(--subscription "$(output subscription_id)" --resource-group "$(output resource_group)" --name "$app")
+    echo "Deploying the control plane to $app..."
+    # Two messages from the Azure CLI aren't problems here, so they're left out:
+    # - "Invalid version 1.0 for runtime custom": the CLI's own table of runtimes is out of date for custom handlers on
+    #   Flex Consumption. The deploy goes ahead.
+    # - "Failed to fetch host key": its health check reads the app's admin keys, which only works with key-based
+    #   storage, and ours is identity-only. The CLI then exits with an error even though the deploy went through.
+    # So the deploy counts as done when the app lists our functions afterwards.
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    # Shown as it happens (the deploy takes a few minutes), and kept to look at afterwards.
+    set +e
+    az functionapp deployment source config-zip "${azure[@]}" --src build/api.zip 2>&1 | tee "$log" |
+        grep --line-buffered -v -e "Invalid version 1.0 for runtime custom" -e "Failed to fetch host key"
+    status=${PIPESTATUS[0]}
+    set -e
+    if [[ $status -ne 0 ]] && ! grep -q "Failed to fetch host key" "$log"; then
+        echo "error: deploying the control plane failed (see above)" >&2
+        exit 1
+    fi
+    functions=$(az functionapp function list "${azure[@]}" --query "[].name" -o tsv 2>/dev/null || true)
+    if [[ $functions != *"/http"* || $functions != *"/cleanup"* ]]; then
+        echo "error: the control plane deployed, but its functions (http, cleanup) aren't listed" >&2
+        exit 1
+    fi
+    echo "Deployed the control plane (functions: http, cleanup)."
 fi
 
 if [[ $what == all || $what == site ]]; then
