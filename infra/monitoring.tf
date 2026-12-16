@@ -16,3 +16,17 @@ resource "azurerm_application_insights" "api" {
   workspace_id        = azurerm_log_analytics_workspace.main.id
   application_type    = "other"
 }
+
+# Web PubSub's own logs: connections, and its calls to our event handler (whether they reach the API and what it says).
+resource "azurerm_monitor_diagnostic_setting" "web_pubsub" {
+  name                       = "logs"
+  target_resource_id         = azurerm_web_pubsub.main.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+
+  enabled_log {
+    category = "ConnectivityLogs"
+  }
+  enabled_log {
+    category = "HttpRequestLogs"
+  }
+}

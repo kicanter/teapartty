@@ -73,22 +73,27 @@ resource "azurerm_function_app_flex_consumption" "api" {
 
   # What the Go handler reads. No secrets, every service is reached with the app's managed identity.
   app_settings = {
-    AzureWebJobsStorage__accountName = azurerm_storage_account.functions.name
-    AzureWebJobsStorage__credential  = "managedidentity"
-    COSMOS_ENDPOINT                  = azurerm_cosmosdb_account.main.endpoint
-    COSMOS_DATABASE                  = azurerm_cosmosdb_sql_database.main.name
-    COSMOS_CONTAINER                 = azurerm_cosmosdb_sql_container.sessions.name
-    WEBPUBSUB_ENDPOINT               = "https://${azurerm_web_pubsub.main.hostname}"
-    WEBPUBSUB_HUB                    = var.name # the hub's name (not a reference: the hub depends on this app)
-    SUBSCRIPTION_ID                  = data.azurerm_client_config.current.subscription_id
-    SESSIONS_RESOURCE_GROUP          = azurerm_resource_group.sessions.name
-    SESSIONS_LOCATION                = var.location
-    SESSION_IMAGE                    = "${azurerm_container_registry.main.login_server}/${var.session_image}"
-    SESSION_REGISTRY                 = azurerm_container_registry.main.login_server
-    SESSION_IDENTITY_ID              = azurerm_user_assigned_identity.sessions.id
-    TENANT_ID                        = data.azurerm_client_config.current.tenant_id
-    EVENTS_AUDIENCE                  = azurerm_user_assigned_identity.events.client_id
-    EVENTS_CALLER_OBJECT_ID          = azurerm_web_pubsub.main.identity[0].principal_id
+    # The provider adds AzureWebJobsStorage and DEPLOYMENT_STORAGE_CONNECTION_STRING as connection strings with the
+    # account key, and a connection string wins over the identity settings below. Key access is off, so the runtime then
+    # fails every storage call (403): no trigger sync, so no cleanup timer. Empty, they're ignored.
+    AzureWebJobsStorage                  = ""
+    DEPLOYMENT_STORAGE_CONNECTION_STRING = ""
+    AzureWebJobsStorage__accountName     = azurerm_storage_account.functions.name
+    AzureWebJobsStorage__credential      = "managedidentity"
+    COSMOS_ENDPOINT                      = azurerm_cosmosdb_account.main.endpoint
+    COSMOS_DATABASE                      = azurerm_cosmosdb_sql_database.main.name
+    COSMOS_CONTAINER                     = azurerm_cosmosdb_sql_container.sessions.name
+    WEBPUBSUB_ENDPOINT                   = "https://${azurerm_web_pubsub.main.hostname}"
+    WEBPUBSUB_HUB                        = var.name # the hub's name (not a reference: the hub depends on this app)
+    SUBSCRIPTION_ID                      = data.azurerm_client_config.current.subscription_id
+    SESSIONS_RESOURCE_GROUP              = azurerm_resource_group.sessions.name
+    SESSIONS_LOCATION                    = var.location
+    SESSION_IMAGE                        = "${azurerm_container_registry.main.login_server}/${var.session_image}"
+    SESSION_REGISTRY                     = azurerm_container_registry.main.login_server
+    SESSION_IDENTITY_ID                  = azurerm_user_assigned_identity.sessions.id
+    TENANT_ID                            = data.azurerm_client_config.current.tenant_id
+    EVENTS_AUDIENCE                      = azurerm_user_assigned_identity.events.client_id
+    EVENTS_CALLER_OBJECT_ID              = azurerm_web_pubsub.main.identity[0].principal_id
   }
 
   site_config {
