@@ -80,6 +80,8 @@ type store interface {
 	update(ctx context.Context, id string, change func(s *session) bool) (*session, error)
 	// How many sessions the user hosts that haven't ended.
 	countHostedBy(ctx context.Context, user userID) (int, error)
+	// The sessions that haven't ended which the user hosts or is a member of.
+	openFor(ctx context.Context, user userID) ([]*session, error)
 }
 
 // Retries an optimistic read-modify-write a few times.
@@ -145,6 +147,18 @@ func (m *memoryStore) countHostedBy(ctx context.Context, user userID) (int, erro
 		}
 	}
 	return count, nil
+}
+
+func (m *memoryStore) openFor(ctx context.Context, user userID) ([]*session, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	var open []*session
+	for _, s := range m.sessions {
+		if s.Status != statusEnded && (s.HostUserID == user.String() || s.member(user) != nil) {
+			open = append(open, clone(s))
+		}
+	}
+	return open, nil
 }
 
 func (m *memoryStore) update(ctx context.Context, id string, change func(s *session) bool) (*session, error) {

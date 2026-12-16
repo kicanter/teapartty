@@ -85,6 +85,30 @@ func (c *cosmosStore) countHostedBy(ctx context.Context, user userID) (int, erro
 	return count, nil
 }
 
+func (c *cosmosStore) openFor(ctx context.Context, user userID) ([]*session, error) {
+	// A cross-partition query, simple filtering only (what the gateway serves). Members are stored unscoped.
+	query := "SELECT * FROM c WHERE c.status != @ended AND (c.hostUserId = @user OR ARRAY_CONTAINS(c.members, {\"userId\": @user}, true))"
+	options := &azcosmos.QueryOptions{QueryParameters: []azcosmos.QueryParameter{
+		{Name: "@user", Value: user.String()}, {Name: "@ended", Value: statusEnded},
+	}}
+	pager := c.container.NewQueryItemsPager(query, azcosmos.NewPartitionKey(), options)
+	var open []*session
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			var s session
+			if err := json.Unmarshal(item, &s); err != nil {
+				return nil, err
+			}
+			open = append(open, &s)
+		}
+	}
+	return open, nil
+}
+
 func (c *cosmosStore) update(ctx context.Context, id string, change func(s *session) bool) (*session, error) {
 	return updateWithRetry(ctx, func() (*session, error) {
 		s, etag, err := c.readWithETag(ctx, id)

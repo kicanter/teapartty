@@ -586,3 +586,44 @@ func TestPromptName(t *testing.T) {
 		}
 	}
 }
+
+func TestListOpenSessions(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	list := func(user string) []map[string]any {
+		request := httptest.NewRequest("GET", "/api/v1/sessions", nil)
+		provider, id, _ := strings.Cut(user, "/")
+		request.Header.Set("x-ms-client-principal", principalHeader(provider, id, id+"-name"))
+		recorder := httptest.NewRecorder()
+		api.handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("list for %s: %d %s", user, recorder.Code, recorder.Body.String())
+		}
+		var sessions []map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &sessions); err != nil {
+			t.Fatal(err)
+		}
+		return sessions
+	}
+	_, first := api.call("POST", "/api/v1/sessions", "github/1", `{"title":"first"}`)
+	api.clock = api.clock.Add(time.Minute)
+	_, second := api.call("POST", "/api/v1/sessions", "github/1", `{"title":"second"}`)
+	firstID, secondID := first["id"].(string), second["id"].(string)
+	api.call("PUT", "/api/v1/sessions/"+firstID+"/access", "github/1", `{"linkSharing":true,"invited":[]}`)
+	api.call("POST", "/api/v1/sessions/"+firstID+"/join", "github/2", "")
+
+	// The host sees both, newest first. A member sees the one they joined, as a member. Anyone else, none.
+	if hosted := list("github/1"); len(hosted) != 2 || hosted[0]["id"] != secondID || hosted[0]["host"] != true || hosted[1]["title"] != "first" {
+		t.Fatalf("host's list %v", hosted)
+	}
+	if joined := list("github/2"); len(joined) != 1 || joined[0]["id"] != firstID || joined[0]["host"] != false {
+		t.Fatalf("member's list %v", joined)
+	}
+	if others := list("github/3"); len(others) != 0 {
+		t.Fatalf("outsider's list %v", others)
+	}
+	// Ended sessions drop off.
+	api.call("DELETE", "/api/v1/sessions/"+secondID, "github/1", "")
+	if hosted := list("github/1"); len(hosted) != 1 || hosted[0]["id"] != firstID {
+		t.Fatalf("host's list after ending one %v", hosted)
+	}
+}

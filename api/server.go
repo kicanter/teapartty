@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -44,6 +45,7 @@ const (
 func (s *server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/sessions", s.signedIn(s.createSession))
+	mux.HandleFunc("GET /api/v1/sessions", s.signedIn(s.listSessions))
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.signedIn(s.deleteSession))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/join", s.signedIn(s.joinSession))
@@ -238,6 +240,39 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"connectionUrl": connectionURL, "session": view(current, caller, s.now())})
+}
+
+// One of the caller's open sessions, for the lobby's list to rejoin from.
+type sessionSummary struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Status    string    `json:"status"`
+	Host      bool      `json:"host"` // the caller hosts it
+	CreatedAt time.Time `json:"createdAt"`
+	Online    int       `json:"online"` // members connected now
+}
+
+// GET /api/v1/sessions: the sessions that haven't ended which the caller hosts or has joined (and wasn't removed
+// from), newest first.
+func (s *server) listSessions(writer http.ResponseWriter, request *http.Request, caller principal) {
+	open, err := s.store.openFor(request.Context(), caller.user)
+	if err != nil {
+		s.fail(writer, "listing sessions", err)
+		return
+	}
+	summaries := []sessionSummary{}
+	for _, current := range open {
+		online := 0
+		for _, member := range current.Members {
+			if member.Online {
+				online++
+			}
+		}
+		summaries = append(summaries, sessionSummary{ID: current.ID, Title: current.Title, Status: current.Status,
+			Host: current.HostUserID == caller.user.String(), CreatedAt: current.CreatedAt, Online: online})
+	}
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].CreatedAt.After(summaries[j].CreatedAt) })
+	writeJSON(writer, http.StatusOK, summaries)
 }
 
 func (s *server) deleteSession(writer http.ResponseWriter, request *http.Request, caller principal) {
