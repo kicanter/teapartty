@@ -39,7 +39,9 @@ PubSub for output, snapshots, and control.
 - Keys follow the program's modes (application cursor keys, keypad mode, the Kitty keyboard protocol), through
   libghostty's key encoder.
 - The host can upload files or whole folders (the Upload button, or drop them on the terminal) into the shell's
-  starting directory, up to 512 KiB a file.
+  starting directory. Folders like `.git`, `node_modules`, and `build` are skipped, one upload takes up to 200 files
+  and 20 MB (512 KiB a file, sent 10 a second, after asking), and the daemon holds a session to 20 uploads a second
+  and 1000 files and 50 MB in all.
 - A dropped connection reconnects and catches up on what it missed.
 - The session image comes with zsh, curl, fzf, git, htop, jq, less, nano, ripgrep, and vim.
 
