@@ -91,6 +91,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
     SESSION_IMAGE                        = "${azurerm_container_registry.main.login_server}/${var.session_image}"
     SESSION_REGISTRY                     = azurerm_container_registry.main.login_server
     SESSION_IDENTITY_ID                  = azurerm_user_assigned_identity.sessions.id
+    REGISTRY_ID                          = azurerm_container_registry.main.id # importing images of a host's own
     TENANT_ID                            = data.azurerm_client_config.current.tenant_id
     EVENTS_AUDIENCE                      = azuread_application.events.client_id
     BUDGET_AUDIENCE                      = azuread_application.budget.client_id
@@ -144,6 +145,30 @@ resource "azurerm_role_definition" "session_manager" {
 resource "azurerm_role_assignment" "api_sessions" {
   scope              = azurerm_resource_group.sessions.id
   role_definition_id = azurerm_role_definition.session_manager.role_definition_resource_id
+  principal_id       = local.api_principal_id
+}
+
+# Importing public images a host asks for (images of their own) into the registry, under byo/, and nothing else: it
+# can't read or delete what's there. Importing can write any tag, so the API picks the target itself (api/images.go).
+resource "azurerm_role_definition" "image_importer" {
+  name        = "${var.name} image importer"
+  scope       = azurerm_container_registry.main.id
+  description = "Import public images into the teapartty registry for sessions."
+
+  permissions {
+    actions = [
+      "Microsoft.ContainerRegistry/registries/read",
+      "Microsoft.ContainerRegistry/registries/importImage/action",
+      "Microsoft.ContainerRegistry/registries/operationStatuses/read",
+    ]
+  }
+
+  assignable_scopes = [azurerm_container_registry.main.id]
+}
+
+resource "azurerm_role_assignment" "api_image_import" {
+  scope              = azurerm_container_registry.main.id
+  role_definition_id = azurerm_role_definition.image_importer.role_definition_resource_id
   principal_id       = local.api_principal_id
 }
 

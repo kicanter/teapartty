@@ -605,12 +605,22 @@ test("the lobby lists your open sessions to rejoin, and the logo leads there", a
     await waitForStatus(kieran, "You have control");
 });
 
-test("the lobby starts a session ahead of time, and New session opens that one", async () => {
+test("the lobby starts a session ahead of time with the image last picked, and New session opens that one", async () => {
     const stack = await startStack();
     const kieran = await signIn(stack, "kieran", "/");
     await kieran.waitForSelector("#lobby:not([hidden])");
+    // A first visit doesn't know which image you'll want, so nothing starts until you pick one.
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.doesNotMatch(stack.apiLog(), /session prepared/);
+    await kieran.select("#image", "python");
     await until(() => stack.apiLog().includes("session prepared"), 10000, () => stack.apiLog());
-    const prepared = /session prepared"? session=(\w+)/.exec(stack.apiLog())![1];
+
+    // The next visit remembers it and starts one right away.
+    await kieran.reload();
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    assert.equal(await kieran.$eval("#image", select => (select as HTMLSelectElement).value), "python");
+    await until(() => (stack.apiLog().match(/session prepared/g) ?? []).length >= 1, 10000, () => stack.apiLog());
+    const prepared = [...stack.apiLog().matchAll(/session prepared"? session=(\w+)/g)].at(-1)![1];
     await kieran.type("#title", "pairing");
     await Promise.all([kieran.waitForNavigation(), kieran.click("#create button")]);
     assert.equal(new URL(kieran.url()).pathname, `/s/${prepared}`);

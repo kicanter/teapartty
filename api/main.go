@@ -100,7 +100,8 @@ func azureServer(log *slog.Logger) (*server, error) {
 		return nil, err
 	}
 	sandboxes, err := newContainerSandboxes(config["SUBSCRIPTION_ID"], credential, config["SESSIONS_RESOURCE_GROUP"],
-		config["SESSIONS_LOCATION"], config["SESSION_IMAGE"], config["SESSION_REGISTRY"], config["SESSION_IDENTITY_ID"])
+		config["SESSIONS_LOCATION"], config["SESSION_IMAGE"], config["SESSION_REGISTRY"], config["SESSION_IDENTITY_ID"],
+		os.Getenv("REGISTRY_ID"))
 	if err != nil {
 		return nil, err
 	}

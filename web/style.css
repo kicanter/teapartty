@@ -295,6 +295,28 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     min-width: 0;
 }
 
+#image-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+}
+
+#image-picker label {
+    color: var(--muted);
+}
+
+#image-picker select,
+#own-image {
+    flex: 1;
+    min-width: 0;
+}
+
+.hint {
+    margin: -6px 0 14px;
+    font-size: 0.9em;
+}
+
 .dropzone {
     display: flex;
     align-items: center;

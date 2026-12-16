@@ -673,6 +673,66 @@ func TestPrepareAndClaim(t *testing.T) {
 	}
 }
 
+func TestImages(t *testing.T) {
+	for input, want := range map[string]string{
+		"":                      "base",
+		"python":                "python",
+		"python:3.13":           "docker.io/library/python:3.13",
+		"alpine":                "docker.io/library/alpine:latest",
+		"ghcr.io/owner/tools:1": "ghcr.io/owner/tools:1",
+		"owner/image":           "docker.io/owner/image:latest",
+		"mcr.microsoft.com/a/b": "mcr.microsoft.com/a/b:latest",
+		"alpine@sha256:" + strings.Repeat("ab", 32): "docker.io/library/alpine@sha256:" + strings.Repeat("ab", 32),
+	} {
+		if got, _, err := normalizeImage(input); err != nil || got != want {
+			t.Errorf("normalizeImage(%q) = %q, %v, want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"Python", "localhost:5000/image", "a b", "image:", "../etc", "-rf", "x;y"} {
+		if got, _, err := normalizeImage(input); err == nil {
+			t.Errorf("normalizeImage(%q) = %q, want an error", input, got)
+		}
+	}
+	reference, _ := parseImageReference("ghcr.io/owner/tools@sha256:" + strings.Repeat("cd", 32))
+	if reference.importedAs() != "byo/ghcr.io/owner/tools:sha256-"+strings.Repeat("cd", 32) {
+		t.Errorf("imported as %q", reference.importedAs())
+	}
+
+	api := newTestAPI(t, localEventAuth{})
+	if status, _ := api.call("POST", "/api/v1/sessions", "github/1", `{"image":"Not An Image"}`); status != http.StatusBadRequest {
+		t.Fatalf("bad image: %d", status)
+	}
+	status, created := api.call("POST", "/api/v1/sessions", "github/1", `{"image":"python:3.13"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create with an image: %d %v", status, created)
+	}
+	if started := api.sandboxes.started[0]; started.image != "docker.io/library/python:3.13" || !started.ownImage {
+		t.Fatalf("daemon config %+v", started)
+	}
+	// The lobby prepares the last image picked. Picking another ends that one and prepares another, and claiming needs
+	// the image it was prepared with.
+	_, prepared := api.call("POST", "/api/v1/sessions", "github/2", `{"prepare":true,"image":"go"}`)
+	_, again := api.call("POST", "/api/v1/sessions", "github/2", `{"prepare":true,"image":"rust"}`)
+	if again["id"] == prepared["id"] || len(api.sandboxes.started) != 3 || api.sandboxes.started[2].image != "rust" {
+		t.Fatalf("prepare another image: %v %v %+v", prepared, again, api.sandboxes.started)
+	}
+	if stored, _ := api.store.read(context.Background(), prepared["id"].(string)); stored.Status != statusEnded {
+		t.Fatalf("the go session wasn't ended: %v", stored.Status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+again["id"].(string)+"/claim", "github/2", `{"image":"go"}`); status != http.StatusConflict {
+		t.Fatalf("claim with another image: %d", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+again["id"].(string)+"/claim", "github/2", `{"image":"rust"}`); status != http.StatusOK {
+		t.Fatalf("claim: %d", status)
+	}
+	// Creating one outright ends a prepared one, which isn't wanted anymore.
+	_, unwanted := api.call("POST", "/api/v1/sessions", "github/3", `{"prepare":true,"image":"go"}`)
+	api.call("POST", "/api/v1/sessions", "github/3", `{"image":"zig"}`)
+	if stored, _ := api.store.read(context.Background(), unwanted["id"].(string)); stored.Status != statusEnded {
+		t.Fatalf("the prepared session wasn't ended: %v", stored.Status)
+	}
+}
+
 func TestBudgetPause(t *testing.T) {
 	api := newTestAPI(t, localEventAuth{})
 	_, created := api.call("POST", "/api/v1/sessions", "github/1", "")

@@ -131,6 +131,7 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 	var body struct {
 		Title   string `json:"title"`
 		Prepare bool   `json:"prepare"` // start one ahead of time, for the lobby (see prepare.go)
+		Image   string `json:"image"`   // see images.go, base if empty
 	}
 	if request.ContentLength != 0 {
 		if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096)).Decode(&body); err != nil {
@@ -143,14 +144,22 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 		writeError(writer, http.StatusBadRequest, "title is too long")
 		return
 	}
+	image, ownImage, err := normalizeImage(body.Image)
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx := request.Context()
 	if s.refuseWhilePaused(writer, ctx) {
 		return
 	}
 	if body.Prepare {
-		s.prepareSession(writer, ctx, caller)
+		s.prepareSession(writer, ctx, caller, image, ownImage)
 		return
 	}
+	// Creating one outright (not claiming) means a prepared session, if any, isn't wanted: it runs another image, or
+	// the lobby lost track of it.
+	s.endPrepared(ctx, caller)
 	hosted, err := s.store.countHostedBy(ctx, caller.user)
 	if err != nil {
 		s.fail(writer, "counting hosted sessions", err)
@@ -161,9 +170,9 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
-	created, err := s.startSession(ctx, caller, title, false)
+	created, err := s.startSession(ctx, caller, title, false, image, ownImage)
 	if err != nil {
-		s.fail(writer, "starting a session", err)
+		s.failStarting(writer, "starting a session", err)
 		return
 	}
 	s.log.Info("session created", "session", created.ID, "host", caller.user.String())
@@ -171,20 +180,21 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 }
 
 // Records a new session and starts its daemon. If the daemon can't start, the session is ended again.
-func (s *server) startSession(ctx context.Context, caller principal, title string, prepared bool) (*session, error) {
+func (s *server) startSession(ctx context.Context, caller principal, title string, prepared bool, image string, ownImage bool) (*session, error) {
 	now := s.now().UTC()
 	created := &session{
 		ID: newSessionID(), Title: title, HostUserID: caller.user.String(), Status: statusStarting,
 		Members:   []member{{UserID: caller.user.String(), Name: caller.name, JoinedAt: now}},
 		CreatedAt: now, TTL: int((sessionLifetime + endedRetention) / time.Second), Invited: []invite{},
-		Prepared: prepared,
+		Prepared: prepared, Image: image,
 	}
 	if err := s.store.create(ctx, created); err != nil {
 		return nil, err
 	}
 	daemonURL, err := s.realtime.clientURL(ctx, daemonUserID(created.ID), daemonRoles(created.ID), daemonTokenLifetime)
 	if err == nil {
-		err = s.sandboxes.start(ctx, sandboxConfig{webPubSubURL: daemonURL, sessionID: created.ID, hostUserID: caller.user.scoped(created.ID), hostName: promptName(caller.name)})
+		err = s.sandboxes.start(ctx, sandboxConfig{webPubSubURL: daemonURL, sessionID: created.ID, hostUserID: caller.user.scoped(created.ID), hostName: promptName(caller.name),
+			image: image, ownImage: ownImage})
 	}
 	if err != nil {
 		s.store.update(context.WithoutCancel(ctx), created.ID, func(stored *session) bool { stored.end(); return true })
@@ -366,6 +376,17 @@ func (s *server) endSession(ctx context.Context, sessionID string, reason endRea
 		return stopErr
 	}
 	return err
+}
+
+// Like fail, except that an image of the host's own that couldn't be had is their problem, not ours: 422, saying why.
+func (s *server) failStarting(writer http.ResponseWriter, doing string, err error) {
+	var importErr *imageImportError
+	if errors.As(err, &importErr) {
+		s.log.Info("importing an image", "image", importErr.image, "error", importErr.cause)
+		writeError(writer, http.StatusUnprocessableEntity, importErr.Error())
+		return
+	}
+	s.fail(writer, doing, err)
 }
 
 func (s *server) fail(writer http.ResponseWriter, doing string, err error) {

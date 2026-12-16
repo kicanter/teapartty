@@ -691,8 +691,21 @@ async function showOpenSessions() {
     }));
 }
 
-// The session started for this lobby visit ahead of time (see api/prepare.go), claimed by "New session".
+// The session started for this lobby visit ahead of time (see api/prepare.go), claimed by "New session", and the
+// image it runs.
 let preparedID = "";
+let preparedImage = "";
+// Preparing one after another, so the API never sees two at once (each ends the one before if its image differs).
+let preparing: Promise<void> = Promise.resolve();
+
+// The image last picked, kept on this browser: "base", a language image's name, or a reference to your own.
+const IMAGE_KEY = "teapartty.image";
+
+// The image picked now: a prebuilt one's name, or what's typed for your own (empty if nothing is yet).
+function pickedImage(): string {
+    const choice = (element("image") as HTMLSelectElement).value;
+    return choice === "own" ? (element("own-image") as HTMLInputElement).value.trim() : choice;
+}
 
 // Whether teapartty is paused (the budget was reached). If so, new sessions can't start, and an admin can resume.
 async function showPauseState(): Promise<boolean> {
@@ -716,16 +729,67 @@ function showLobby(name: string) {
         if (resumed.status === 204) location.reload();
         else element("paused-text").textContent = resumed.body.error ?? `Couldn't resume (${resumed.status}).`;
     });
-    // Start a session now, while you decide on a title, so "New session" opens one that's already running.
-    showPauseState().then(async paused => {
-        if (paused) return;
-        const prepared = await call("POST", "/api/v1/sessions", { prepare: true }).catch(() => ({ status: 0, body: {} as any }));
-        if ((prepared.status === 200 || prepared.status === 201) && prepared.body.id) preparedID = prepared.body.id;
-    });
     const lobbyError = (message: string) => {
         element("lobby-error").textContent = message;
         element("lobby-error").hidden = !message;
     };
+    // Start a session now, while you decide on a title, so "New session" opens one that's already running. Only with
+    // an image picked here before (the one last used): a first visit doesn't know which you'll want yet. Picking
+    // another prepares that one instead.
+    const imageSelect = element("image") as HTMLSelectElement;
+    const ownImage = element("own-image") as HTMLInputElement;
+    let paused = true;
+    const prepare = (image: string) => {
+        preparing = preparing.then(async () => {
+            if (paused || !image || image === preparedImage) return;
+            const prepared = await call("POST", "/api/v1/sessions", { prepare: true, image }).catch(() => ({ status: 0, body: {} as any }));
+            if ((prepared.status === 200 || prepared.status === 201) && prepared.body.id) {
+                [preparedID, preparedImage] = [prepared.body.id, image];
+            } else if (prepared.status === 400 || prepared.status === 422) {
+                // Your own image, and it's not one we can run.
+                lobbyError(prepared.body.error ?? "Couldn't use that image.");
+            }
+        });
+    };
+    const showOwnImage = () => {
+        const own = imageSelect.value === "own";
+        ownImage.hidden = !own;
+        element("own-image-hint").hidden = !own;
+    };
+    const remembered = localStorage.getItem(IMAGE_KEY) ?? "";
+    if (remembered) {
+        if ([...imageSelect.options].some(option => option.value === remembered && remembered !== "own")) {
+            imageSelect.value = remembered;
+        } else {
+            imageSelect.value = "own";
+            ownImage.value = remembered;
+        }
+        showOwnImage();
+    }
+    const imageChanged = () => {
+        showOwnImage();
+        lobbyError("");
+        const image = pickedImage();
+        if (!image) return;
+        localStorage.setItem(IMAGE_KEY, image);
+        prepare(image);
+    };
+    imageSelect.addEventListener("change", () => {
+        imageChanged();
+        if (imageSelect.value === "own") ownImage.focus();
+    });
+    // Your own image is prepared once you're done typing it (Enter, or leaving the field).
+    ownImage.addEventListener("change", imageChanged);
+    ownImage.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            ownImage.blur();
+        }
+    });
+    showPauseState().then(isPaused => {
+        paused = isPaused;
+        if (remembered) prepare(remembered);
+    });
     // Files to start the session with, picked or dropped here, uploaded once its shell is up.
     let seeds: Checked | null = null;
     const setSeeds = (uploads: Upload[], skipped: Set<string>) => {
@@ -771,17 +835,26 @@ function showLobby(name: string) {
     element("create").addEventListener("submit", async event => {
         event.preventDefault();
         const title = (element("title") as HTMLInputElement).value;
+        const image = pickedImage();
+        if (!image) {
+            lobbyError("Type the image to use, like python:3.13.");
+            ownImage.focus();
+            return;
+        }
+        localStorage.setItem(IMAGE_KEY, image);
         // Starting a sandbox takes a moment, so say so (and don't start two).
         createButton.disabled = true;
         createButton.textContent = "Creating session...";
         lobbyError("");
-        // Claim the session started ahead of time, or start one now if there isn't one (or it's gone).
+        // Claim the session started ahead of time (once it's done preparing), or start one now if there isn't one, or
+        // it's gone, or it runs another image.
+        await preparing;
         let created = { status: 0, body: {} as any };
-        if (preparedID) {
-            created = await call("POST", `/api/v1/sessions/${preparedID}/claim`, { title }).catch(() => created);
+        if (preparedID && preparedImage === image) {
+            created = await call("POST", `/api/v1/sessions/${preparedID}/claim`, { title, image }).catch(() => created);
             if (created.status === 200) created.status = 201;
         }
-        if (created.status !== 201) created = await call("POST", "/api/v1/sessions", { title }).catch(() => ({ status: 0, body: {} as any }));
+        if (created.status !== 201) created = await call("POST", "/api/v1/sessions", { title, image }).catch(() => ({ status: 0, body: {} as any }));
         if (created.status !== 201) {
             createButton.disabled = false;
             createButton.textContent = "New session";

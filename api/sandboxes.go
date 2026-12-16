@@ -18,6 +18,8 @@ type sandboxConfig struct {
 	sessionID    string
 	hostUserID   string // scoped
 	hostName     string // for the shell's prompt, see promptName
+	image        string // what normalizeImage gives (images.go): a prebuilt image's name, or a reference
+	ownImage     bool   // an image of the host's own, by reference
 }
 
 // The host's name as the shell's prompt shows it: their GitHub login or the start of their email address, lowercased,
@@ -74,6 +76,7 @@ func newLocalSandboxes(daemon string) *localSandboxes {
 	return &localSandboxes{daemon: daemon, run: map[string]*localSandbox{}}
 }
 
+// The image is ignored: local daemons run with the tools on this machine.
 func (l *localSandboxes) start(ctx context.Context, config sandboxConfig) error {
 	// Each session starts in its own scratch directory, so its shell and uploaded files don't land in yours.
 	directory, err := os.MkdirTemp("", "teapartty-session-"+config.sessionID+"-")

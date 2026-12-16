@@ -84,6 +84,28 @@
                 <input id="title" maxlength="100" placeholder="Session title (optional)" aria-label="Session title">
                 <button class="primary">New session</button>
             </form>
+            <div id="image-picker">
+                <label for="image">Image</label>
+                <select id="image">
+                    <option value="base">Base: the shell and common tools</option>
+                    <option value="python">Python</option>
+                    <option value="node">Node.js and TypeScript</option>
+                    <option value="bun">Bun and TypeScript</option>
+                    <option value="go">Go</option>
+                    <option value="rust">Rust</option>
+                    <option value="java">Java</option>
+                    <option value="cpp">C++</option>
+                    <option value="c">C</option>
+                    <option value="odin">Odin</option>
+                    <option value="zig">Zig</option>
+                    <option value="swift">Swift</option>
+                    <option value="ocaml">OCaml</option>
+                    <option value="own">Your own image...</option>
+                </select>
+                <input id="own-image" maxlength="255" placeholder="python:3.13 or ghcr.io/owner/image:tag" aria-label="Your own image" spellcheck="false" autocapitalize="off" hidden>
+            </div>
+            <p id="own-image-hint" class="muted hint" hidden>Any public Linux x86-64 image. The first start copies it,
+                which can take a minute or two. The shell starts in /workspace, as the image's user.</p>
             <div id="seed" class="dropzone">
                 <svg><use href="#icon-upload"/></svg>
                 <div class="dropzone-text">

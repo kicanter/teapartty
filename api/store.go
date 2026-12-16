@@ -27,6 +27,8 @@ type session struct {
 	// Started ahead of time while its host is in the lobby, and not theirs yet: hidden from lists, closed to joins, and
 	// ended by cleanup if not claimed within preparedTimeout (see prepare.go).
 	Prepared bool `json:"prepared,omitempty"`
+	// What it runs: normalizeImage's form (images.go). Empty in sessions from before images, which ran base.
+	Image string `json:"image,omitempty"`
 }
 
 // Whether teapartty is paused, e.g. because the month's budget was reached (see budget.go). Kept in the same container
