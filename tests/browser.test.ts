@@ -290,7 +290,8 @@ test("raised hands reach the host live, giving control lowers them, and removed 
     await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Lower hand");
     await kieran.bringToFront();
     await kieran.click("#share-toggle");
-    await kieran.waitForFunction(() => document.getElementById("member-list")!.textContent!.includes("hand raised"), { timeout: 10000 });
+    // Pushed, not waiting for the page's periodic refresh.
+    await kieran.waitForFunction(() => document.getElementById("member-list")!.textContent!.includes("hand raised"), { timeout: 3000 });
 
     // Giving Harry control (from the People drawer) answers the hand.
     await kieran.evaluate(() => {

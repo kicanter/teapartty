@@ -868,10 +868,16 @@ function toggleAccountMenu() {
 
 
 async function setHand(raised: boolean) {
-    const answer = await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised });
-    // Shown at once from the answer, rather than when the presence push comes back.
-    if (answer.status === 200) updateMembers(answer.body);
-    else showNotice(answer.body.error ?? `Couldn't ${raised ? "raise" : "lower"} your hand (${answer.status}).`);
+    // Shown at once, then confirmed (or undone) by the answer.
+    const showHand = (up: boolean) => {
+        if (!currentView) return;
+        updateMembers({ ...currentView, members: currentView.members.map(member => member.userId === user ? { ...member, handRaised: up } : member) });
+    };
+    showHand(raised);
+    const answer = await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised }).catch(() => ({ status: 0, body: {} as any }));
+    if (answer.status === 200) return updateMembers(answer.body);
+    showHand(!raised);
+    showNotice(answer.body.error ?? `Couldn't ${raised ? "raise" : "lower"} your hand${answer.status ? ` (${answer.status})` : ""}.`);
 }
 
 element("hand").addEventListener("click", () => setHand(!myHandRaised()));
@@ -1318,7 +1324,9 @@ function connect(connectionUrl: string) {
             if (frame.fromUserId && frame.fromUserId !== user) showPointer(frame.fromUserId, frame.data ?? {});
             return;
         }
-        if (frame.type === "message" && frame.from === "server" && frame.data?.type === 103) {
+        // Presence comes from the control plane, the only sender besides the daemon allowed on `out`. Azure Web PubSub
+        // delivers its sends to a group as messages from the group, the emulator as messages from the server.
+        if (frame.type === "message" && (frame.from === "server" || frame.group === OUT) && frame.data?.type === 103) {
             applyPresence(frame.data);
             return;
         }
