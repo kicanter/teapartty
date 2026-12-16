@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>teapartty</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cmask id='p' maskUnits='userSpaceOnUse' x='0' y='0' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23fff'/%3E%3Cpath d='M9.2 16.2 12.6 18.6 9.2 21M14.6 21.6h4.6' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cpath d='M12.1 2.5C10.5 2.5 10.5 3.3 10.5 4.5C10.5 5.7 10.5 6.5 8.9 6.5C10.5 6.5 10.5 7.3 10.5 8.5C10.5 9.7 10.5 10.5 12.1 10.5M15.9 2.5C17.5 2.5 17.5 3.3 17.5 4.5C17.5 5.7 17.5 6.5 19.1 6.5C17.5 6.5 17.5 7.3 17.5 8.5C17.5 9.7 17.5 10.5 15.9 10.5' fill='none' stroke='%239bc27e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' opacity='0.8'/%3E%3Cpath d='M5 13h18v6a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z' fill='%239bc27e' mask='url%28%23p%29'/%3E%3Cpath d='M23 15h1.5a3.5 3.5 0 0 1 0 7H22.2' fill='none' stroke='%239bc27e' stroke-width='2.4'/%3E%3Cpath d='M3 29.5h22' stroke='%239bc27e' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cmask id='p' maskUnits='userSpaceOnUse' x='0' y='0' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23fff'/%3E%3Cpath d='M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cpath d='M11 5c-1 1.5 1 2.5 0 4M16 4c-1 1.5 1 2.5 0 4M21 5c-1 1.5 1 2.5 0 4' fill='none' stroke='%239bc27e' stroke-width='1.6' stroke-linecap='round' opacity='0.7'/%3E%3Cpath d='M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z' fill='%239bc27e' mask='url%28%23p%29'/%3E%3Cpath d='M23 15h1.5a3.5 3.5 0 0 1 0 7H22' fill='none' stroke='%239bc27e' stroke-width='2.4'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/shell.js"></script>
 </head>
@@ -12,15 +12,14 @@
     <!-- Icons, used with <svg><use href="#icon-..."></svg>. -->
     <svg width="0" height="0" class="sprites" aria-hidden="true">
         <symbol id="icon-cup" viewBox="0 0 32 32">
-            <!-- A teacup with a terminal prompt (>_) cut out of it, and code braces for steam. -->
+            <!-- A steaming teacup with a terminal prompt (>_) cut out of it. -->
             <mask id="cup-prompt" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
             <rect width="32" height="32" fill="#fff"/>
-            <path d="M9.2 16.2 12.6 18.6 9.2 21M14.6 21.6h4.6" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             </mask>
-            <path d="M12.1 2.5C10.5 2.5 10.5 3.3 10.5 4.5C10.5 5.7 10.5 6.5 8.9 6.5C10.5 6.5 10.5 7.3 10.5 8.5C10.5 9.7 10.5 10.5 12.1 10.5M15.9 2.5C17.5 2.5 17.5 3.3 17.5 4.5C17.5 5.7 17.5 6.5 19.1 6.5C17.5 6.5 17.5 7.3 17.5 8.5C17.5 9.7 17.5 10.5 15.9 10.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
-            <path d="M5 13h18v6a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z" fill="currentColor" mask="url(#cup-prompt)"/>
-            <path d="M23 15h1.5a3.5 3.5 0 0 1 0 7H22.2" fill="none" stroke="currentColor" stroke-width="2.4"/>
-            <path d="M3 29.5h22" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M11 5c-1 1.5 1 2.5 0 4M16 4c-1 1.5 1 2.5 0 4M21 5c-1 1.5 1 2.5 0 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>
+            <path d="M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z" fill="currentColor" mask="url(#cup-prompt)"/>
+            <path d="M23 15h1.5a3.5 3.5 0 0 1 0 7H22" fill="none" stroke="currentColor" stroke-width="2.4"/>
         </symbol>
         <symbol id="icon-hand" viewBox="0 0 24 24">
             <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-3.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.7-2.9L4 15.5a1.6 1.6 0 0 1 2.5-2L8 15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>

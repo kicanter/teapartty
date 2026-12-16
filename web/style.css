@@ -425,10 +425,10 @@ header .spacer {
     color: var(--accent-strong);
 }
 
-/* Everyone in the session, in their pointer colors, spaced so hand badges stay visible. */
+/* Everyone in the session, overlapping, in their pointer colors. */
 #avatars {
     display: inline-flex;
-    gap: 8px;
+    padding-left: 6px;
 }
 
 .avatar {
@@ -437,7 +437,7 @@ header .spacer {
     flex: none;
     width: 28px;
     height: 28px;
-    margin: 0;
+    margin-left: -6px;
     padding: 0;
     border: 2px solid var(--surface);
     border-radius: 50%;
@@ -477,6 +477,8 @@ header .spacer {
     place-items: center;
     background: var(--amber);
     color: #2a1a05;
+    /* Over the next avatar, which overlaps this one. */
+    z-index: 2;
 }
 
 .avatar .hand svg {
@@ -672,6 +674,10 @@ button.icon {
 #share li .state {
     color: var(--muted);
     font-size: 12px;
+}
+
+#share li .avatar {
+    margin-left: 0;
 }
 
 #share li .actions {
