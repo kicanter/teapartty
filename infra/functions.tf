@@ -91,7 +91,10 @@ resource "azurerm_function_app_flex_consumption" "api" {
     EVENTS_CALLER_OBJECT_ID          = azurerm_web_pubsub.main.identity[0].principal_id
   }
 
-  site_config {}
+  site_config {
+    # Where the app's logs go (monitoring.tf).
+    application_insights_connection_string = azurerm_application_insights.api.connection_string
+  }
 
   # Linking the app to the Static Web App (web.tf) makes Azure add an auth configuration so only the Static Web App can
   # call it. Terraform doesn't manage that setting, so it mustn't remove it.
