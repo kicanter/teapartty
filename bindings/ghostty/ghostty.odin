@@ -118,8 +118,25 @@ Color_Rgb :: struct {
 Render_State_Data :: enum c.int {
     Cols         = 1, // out: ^u16
     Rows         = 2, // out: ^u16
+    Dirty        = 3, // out: ^Render_State_Dirty
     Row_Iterator = 4, // out: ^Row_Iterator, populates one made with row_iterator_new
     Cursor       = 18, // out: ^Render_State_Cursor
+}
+
+// What changed since the dirty state was last set (cleared): nothing, some rows (each row says), or everything.
+Render_State_Dirty :: enum c.int {
+    False   = 0,
+    Partial = 1,
+    Full    = 2,
+}
+
+// What render_state_set sets.
+Render_State_Option :: enum c.int {
+    Dirty = 1, // value: ^Render_State_Dirty
+}
+
+Row_Option :: enum c.int {
+    Dirty = 1, // value: ^bool
 }
 
 Cursor_Style :: enum c.int {
@@ -143,6 +160,7 @@ Render_State_Cursor :: struct {
 }
 
 Row_Data :: enum c.int {
+    Dirty = 1, // out: ^bool
     Cells = 3, // out: ^Row_Cells, populates one made with row_cells_new
 }
 
@@ -279,10 +297,12 @@ foreign ghostty_vt {
     render_state_free :: proc(state: Render_State) ---
     render_state_update :: proc(state: Render_State, terminal: Terminal) -> Result ---
     render_state_get :: proc(state: Render_State, data: Render_State_Data, out: rawptr) -> Result ---
+    render_state_set :: proc(state: Render_State, option: Render_State_Option, value: rawptr) -> Result ---
     render_state_row_iterator_new :: proc(allocator: ^Allocator, iterator: ^Row_Iterator) -> Result ---
     render_state_row_iterator_free :: proc(iterator: Row_Iterator) ---
     render_state_row_iterator_next :: proc(iterator: Row_Iterator) -> bool ---
     render_state_row_get :: proc(iterator: Row_Iterator, data: Row_Data, out: rawptr) -> Result ---
+    render_state_row_set :: proc(iterator: Row_Iterator, option: Row_Option, value: rawptr) -> Result ---
     render_state_row_cells_new :: proc(allocator: ^Allocator, cells: ^Row_Cells) -> Result ---
     render_state_row_cells_next :: proc(cells: Row_Cells) -> bool ---
     render_state_row_cells_get :: proc(cells: Row_Cells, data: Row_Cells_Data, out: rawptr) -> Result ---

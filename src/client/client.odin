@@ -261,6 +261,7 @@ render :: proc(client: ^Client) {
         string(html[:length]),
         int(scrollback_rows) + int(cursor_y),
         int(cursor_x),
+        cursor_text_offset(client, cursor_x, cursor_y),
         cursor_visible,
         int(cols),
         int(rows),
