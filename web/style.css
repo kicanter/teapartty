@@ -197,6 +197,14 @@ header {
     white-space: pre;
 }
 
+/* A character that isn't ASCII, boxed to its cells' width so the rest of the line stays on its cells. */
+#grid.cells #terminal .cell {
+    display: inline-block;
+    vertical-align: top;
+    letter-spacing: 0;
+    overflow: hidden;
+}
+
 #grid.cells #terminal ::selection {
     background: rgba(129, 162, 190, 0.4);
 }
