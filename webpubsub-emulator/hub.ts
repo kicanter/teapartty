@@ -213,10 +213,10 @@ function userLeft(connection: Connection) {
         if (!session) continue;
         const data = { version: PROTOCOL_VERSION, type: USER_LEFT, userId: connection.userId };
         logMessage("(functions)", `s:${session[1]}:in`, data);
-        // Sent through the server API, so it arrives `from: "server"` with no fromUserId. That's how
-        // the daemon tells it apart from anything a user could send.
+        // Sent through the server API, so, as Azure Web PubSub delivers those, a group message with no fromUserId.
+        // That's how the daemon tells it apart from anything a user could send (users' messages always have one).
         for (const target of groups.get(`s:${session[1]}:in`) ?? []) {
-            send(target, { type: "message", from: "server", dataType: "json", data });
+            send(target, { type: "message", from: "group", group: `s:${session[1]}:in`, dataType: "json", data });
         }
     }
 }
@@ -279,8 +279,9 @@ const server = createServer((request, response) => {
             return;
         }
         logMessage("(server)", group, data);
+        // As Azure Web PubSub delivers the REST API's sends to a group: from the group, with no fromUserId.
         for (const target of groups.get(group) ?? []) {
-            send(target, { type: "message", from: "server", dataType: "json", data });
+            send(target, { type: "message", from: "group", group, dataType: "json", data });
         }
         response.writeHead(202).end();
     });

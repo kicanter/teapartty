@@ -73,7 +73,8 @@ test("users can't forge output or read input", async () => {
 test("a user disconnecting tells the daemon, as a server message", async () => {
     harry.socket.close();
     const message = await daemon.next();
-    assert.equal(message.from, "server");
+    // As Azure delivers the REST API's group sends: from the group, with no sender.
+    assert.equal(message.from, "group");
     assert.equal(message.fromUserId, undefined);
     assert.deepEqual(message.data, { version: 1, type: 6, userId: "harry" });
 });
