@@ -1,206 +1,401 @@
 <!doctype html>
 <html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>teapartty</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cmask id='p' maskUnits='userSpaceOnUse' x='0' y='0' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23fff'/%3E%3Cpath d='M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cpath d='M9 5c-1 1.5 1 2.5 0 4M14 4c-1 1.5 1 2.5 0 4M19 5c-1 1.5 1 2.5 0 4' fill='none' stroke='%239bc27e' stroke-width='1.6' stroke-linecap='round' opacity='0.7'/%3E%3Cpath d='M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z' fill='%239bc27e' mask='url%28%23p%29'/%3E%3Cpath d='M23 15h1.5a3.5 3.5 0 0 1 0 7H22' fill='none' stroke='%239bc27e' stroke-width='2.4'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/style.css">
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cmask id='p' maskUnits='userSpaceOnUse' x='0' y='0' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23fff'/%3E%3Cpath d='M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cpath d='M9 5c-1 1.5 1 2.5 0 4M14 4c-1 1.5 1 2.5 0 4M19 5c-1 1.5 1 2.5 0 4' fill='none' stroke='%239bc27e' stroke-width='1.6' stroke-linecap='round' opacity='0.7'/%3E%3Cpath d='M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z' fill='%239bc27e' mask='url%28%23p%29'/%3E%3Cpath d='M23 15h1.5a3.5 3.5 0 0 1 0 7H22' fill='none' stroke='%239bc27e' stroke-width='2.4'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/shell.js"></script>
-</head>
-<body>
+  </head>
+  <body>
     <!-- Icons, used with <svg><use href="#icon-..."></svg>. -->
     <svg width="0" height="0" class="sprites" aria-hidden="true">
-        <symbol id="icon-cup" viewBox="0 0 32 32">
-            <!-- A steaming teacup with a terminal prompt (>_) cut out of it. -->
-            <mask id="cup-prompt" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
-            <rect width="32" height="32" fill="#fff"/>
-            <path d="M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </mask>
-            <path d="M9 5c-1 1.5 1 2.5 0 4M14 4c-1 1.5 1 2.5 0 4M19 5c-1 1.5 1 2.5 0 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>
-            <path d="M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z" fill="currentColor" mask="url(#cup-prompt)"/>
-            <path d="M23 15h1.5a3.5 3.5 0 0 1 0 7H22" fill="none" stroke="currentColor" stroke-width="2.4"/>
-        </symbol>
-        <symbol id="icon-hand" viewBox="0 0 24 24">
-            <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-3.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.7-2.9L4 15.5a1.6 1.6 0 0 1 2.5-2L8 15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        </symbol>
-        <symbol id="icon-link" viewBox="0 0 24 24">
-            <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </symbol>
-        <symbol id="icon-people" viewBox="0 0 24 24">
-            <circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </symbol>
-        <symbol id="icon-upload" viewBox="0 0 24 24">
-            <path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        </symbol>
-        <symbol id="icon-download" viewBox="0 0 24 24">
-            <path d="M12 4v12m0 0-5-5m5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        </symbol>
-        <symbol id="icon-takeback" viewBox="0 0 24 24">
-            <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        </symbol>
-        <symbol id="icon-end" viewBox="0 0 24 24">
-            <path d="M12 3v8M6.3 6.6a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </symbol>
-        <symbol id="icon-close" viewBox="0 0 24 24">
-            <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </symbol>
-        <symbol id="icon-github" viewBox="0 0 16 16">
-            <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
-        </symbol>
-        <symbol id="icon-microsoft" viewBox="0 0 16 16">
-            <rect x="0" y="0" width="7.5" height="7.5" fill="#f25022"/>
-            <rect x="8.5" y="0" width="7.5" height="7.5" fill="#7fba00"/>
-            <rect x="0" y="8.5" width="7.5" height="7.5" fill="#00a4ef"/>
-            <rect x="8.5" y="8.5" width="7.5" height="7.5" fill="#ffb900"/>
-        </symbol>
+      <symbol id="icon-cup" viewBox="0 0 32 32">
+        <!-- A steaming teacup with a terminal prompt (>_) cut out of it. -->
+        <mask
+          id="cup-prompt"
+          maskUnits="userSpaceOnUse"
+          x="0"
+          y="0"
+          width="32"
+          height="32"
+        >
+          <rect width="32" height="32" fill="#fff" />
+          <path
+            d="M9.2 16.6 12.6 19 9.2 21.4M14.6 22h4.6"
+            fill="none"
+            stroke="#000"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </mask>
+        <path
+          d="M9 5c-1 1.5 1 2.5 0 4M14 4c-1 1.5 1 2.5 0 4M19 5c-1 1.5 1 2.5 0 4"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          opacity="0.7"
+        />
+        <path
+          d="M5 13h18v7a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8z"
+          fill="currentColor"
+          mask="url(#cup-prompt)"
+        />
+        <path
+          d="M23 15h1.5a3.5 3.5 0 0 1 0 7H22"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+        />
+      </symbol>
+      <symbol id="icon-hand" viewBox="0 0 24 24">
+        <path
+          d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-3.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.7-2.9L4 15.5a1.6 1.6 0 0 1 2.5-2L8 15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="icon-people" viewBox="0 0 24 24">
+        <circle
+          cx="9"
+          cy="8"
+          r="3.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+        />
+        <path
+          d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="icon-upload" viewBox="0 0 24 24">
+        <path
+          d="M12 16V4m0 0L7 9m5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-download" viewBox="0 0 24 24">
+        <path
+          d="M12 4v12m0 0-5-5m5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-takeback" viewBox="0 0 24 24">
+        <path
+          d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="icon-end" viewBox="0 0 24 24">
+        <path
+          d="M12 3v8M6.3 6.6a8 8 0 1 0 11.4 0"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24">
+        <path
+          d="M6 6l12 12M18 6 6 18"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="icon-github" viewBox="0 0 16 16">
+        <path
+          fill="currentColor"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+        />
+      </symbol>
+      <symbol id="icon-microsoft" viewBox="0 0 16 16">
+        <rect x="0" y="0" width="7.5" height="7.5" fill="#f25022" />
+        <rect x="8.5" y="0" width="7.5" height="7.5" fill="#7fba00" />
+        <rect x="0" y="8.5" width="7.5" height="7.5" fill="#00a4ef" />
+        <rect x="8.5" y="8.5" width="7.5" height="7.5" fill="#ffb900" />
+      </symbol>
     </svg>
 
     <section id="signin" class="page" hidden>
-        <div class="card">
-            <div class="brand"><svg class="logo"><use href="#icon-cup"/></svg><h1>teapartty</h1></div>
-            <p class="tagline">A terminal for the whole table. Share a real Linux shell in the browser, and pass the
-                keyboard around.</p>
-            <ul class="features">
-                <li>Everyone sees the same screen, live</li>
-                <li>One person types at a time, and the host decides who</li>
-                <li>Nothing to install, just a link</li>
-            </ul>
-            <a id="signin-microsoft" class="button provider-button" href="/.auth/login/aad"><svg><use href="#icon-microsoft"/></svg>Sign in with Microsoft</a>
-            <a id="signin-github" class="button provider-button" href="/.auth/login/github"><svg><use href="#icon-github"/></svg>Sign in with GitHub</a>
+      <div class="card">
+        <div class="brand">
+          <svg class="logo"><use href="#icon-cup" /></svg>
+          <h1>teapartty</h1>
         </div>
+        <p class="tagline">
+          A terminal for the whole table. Share a real Linux shell in the
+          browser, and pass the keyboard around.
+        </p>
+        <ul class="features">
+          <li>Everyone sees the same screen, live</li>
+          <li>One person types at a time, and the host decides who</li>
+          <li>Nothing to install, just a link</li>
+        </ul>
+        <a
+          id="signin-microsoft"
+          class="button provider-button"
+          href="/.auth/login/aad"
+          ><svg><use href="#icon-microsoft" /></svg>Sign in with Microsoft</a
+        >
+        <a
+          id="signin-github"
+          class="button provider-button"
+          href="/.auth/login/github"
+          ><svg><use href="#icon-github" /></svg>Sign in with GitHub</a
+        >
+      </div>
     </section>
 
     <section id="lobby" class="page" hidden>
-        <div class="card">
-            <div class="brand"><svg class="logo"><use href="#icon-cup"/></svg><h1>teapartty</h1></div>
-            <p class="muted">Signed in as <strong id="lobby-name"></strong>. <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a></p>
-            <div id="paused" class="paused" role="status" hidden>
-                <span id="paused-text"></span>
-                <button type="button" id="resume" class="primary" hidden>Resume</button>
-            </div>
-            <form id="create">
-                <input id="title" maxlength="100" placeholder="Session title (optional)" aria-label="Session title">
-                <button class="primary">New session</button>
-            </form>
-            <div id="image-picker">
-                <label for="image">Image</label>
-                <select id="image">
-                    <option value="base">Base: the shell and common tools</option>
-                    <option value="python">Python</option>
-                    <option value="node">Node.js and TypeScript</option>
-                    <option value="bun">Bun and TypeScript</option>
-                    <option value="go">Go</option>
-                    <option value="rust">Rust</option>
-                    <option value="java">Java</option>
-                    <option value="cpp">C++</option>
-                    <option value="c">C</option>
-                    <option value="odin">Odin</option>
-                    <option value="zig">Zig</option>
-                    <option value="swift">Swift</option>
-                    <option value="ocaml">OCaml</option>
-                    <option value="own">Your own image...</option>
-                </select>
-                <input id="own-image" maxlength="255" placeholder="python:3.13 or ghcr.io/owner/image:tag" aria-label="Your own image" spellcheck="false" autocapitalize="off" hidden>
-            </div>
-            <p id="own-image-hint" class="muted hint" hidden>Any public Linux x86-64 image. The first start copies it,
-                which can take a minute or two. The shell starts in /workspace, as the image's user.</p>
-            <div id="seed" class="dropzone">
-                <svg><use href="#icon-upload"/></svg>
-                <div class="dropzone-text">
-                    <div>Start with files: drop them here, or pick
-                        <button type="button" id="seed-files" class="link">files</button> or
-                        <button type="button" id="seed-folder" class="link">a folder</button>.</div>
-                    <div id="seed-summary" class="muted"></div>
-                </div>
-                <button type="button" id="seed-clear" class="quiet" hidden>Clear</button>
-                <input id="seed-files-input" type="file" multiple hidden>
-                <input id="seed-folder-input" type="file" webkitdirectory hidden>
-            </div>
-            <p id="lobby-error" class="error" hidden></p>
-            <div id="your-sessions" hidden>
-                <h2>Your open sessions</h2>
-                <ul id="session-list"></ul>
-            </div>
+      <div class="card">
+        <div class="brand">
+          <svg class="logo"><use href="#icon-cup" /></svg>
+          <h1>teapartty</h1>
         </div>
+        <p class="muted">
+          Signed in as <strong id="lobby-name"></strong>.
+          <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>
+        </p>
+        <div id="paused" class="paused" role="status" hidden>
+          <span id="paused-text"></span>
+          <button type="button" id="resume" class="primary" hidden>
+            Resume
+          </button>
+        </div>
+        <form id="create">
+          <input
+            id="title"
+            maxlength="100"
+            placeholder="Session title (optional)"
+            aria-label="Session title"
+          />
+          <button class="primary">New session</button>
+        </form>
+        <div id="image-picker">
+          <label for="image">Image</label>
+          <select id="image">
+            <option value="base">Base: the shell and common tools</option>
+            <option value="bun">Bun and TypeScript</option>
+            <option value="c">C</option>
+            <option value="cpp">C++</option>
+            <option value="go">Go</option>
+            <option value="java">Java</option>
+            <option value="node">Node.js and TypeScript</option>
+            <option value="ocaml">OCaml</option>
+            <option value="odin">Odin</option>
+            <option value="python">Python</option>
+            <option value="rust">Rust</option>
+            <option value="swift">Swift</option>
+            <option value="zig">Zig</option>
+            <option value="own">Your own image...</option>
+          </select>
+          <input
+            id="own-image"
+            maxlength="255"
+            placeholder="python:3.13 or ghcr.io/owner/image:tag"
+            aria-label="Your own image"
+            spellcheck="false"
+            autocapitalize="off"
+            hidden
+          />
+        </div>
+        <p id="own-image-hint" class="muted hint" hidden>
+          Any public Linux x86-64 image. The first start copies it, which can
+          take a minute or two. The shell starts in /workspace, as the image's
+          user.
+        </p>
+        <div id="seed" class="dropzone">
+          <svg><use href="#icon-upload" /></svg>
+          <div class="dropzone-text">
+            <div>
+              Start with files: drop them here, or pick
+              <button type="button" id="seed-files" class="link">files</button>
+              or
+              <button type="button" id="seed-folder" class="link">
+                a folder</button
+              >.
+            </div>
+            <div id="seed-summary" class="muted"></div>
+          </div>
+          <button type="button" id="seed-clear" class="quiet" hidden>
+            Clear
+          </button>
+          <input id="seed-files-input" type="file" multiple hidden />
+          <input id="seed-folder-input" type="file" webkitdirectory hidden />
+        </div>
+        <p id="lobby-error" class="error" hidden></p>
+        <div id="your-sessions" hidden>
+          <h2>Your open sessions</h2>
+          <ul id="session-list"></ul>
+        </div>
+      </div>
     </section>
 
     <section id="message" class="page" hidden>
-        <div class="card">
-            <div class="brand"><svg class="logo"><use href="#icon-cup"/></svg><h1>teapartty</h1></div>
-            <p id="message-text" class="message"></p>
-            <a class="button primary" href="/">Start a new session</a>
-            <p class="muted small">Signed in with the wrong account? <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a></p>
+      <div class="card">
+        <div class="brand">
+          <svg class="logo"><use href="#icon-cup" /></svg>
+          <h1>teapartty</h1>
         </div>
+        <p id="message-text" class="message"></p>
+        <a class="button primary" href="/">Start a new session</a>
+        <p class="muted small">
+          Signed in with the wrong account?
+          <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>
+        </p>
+      </div>
     </section>
 
     <div id="session" hidden>
-        <header>
-            <a class="brand small" href="/" title="Home"><svg class="logo"><use href="#icon-cup"/></svg><span id="title-text"></span></a>
-            <span id="status" class="pill">Connecting...</span>
-            <span class="spacer"></span>
-            <span class="menu">
-                <span id="avatars" aria-label="People in the session"></span>
-                <span id="account-menu" class="popover account" hidden>
-                    <span class="muted">Signed in as</span>
-                    <strong id="account-name"></strong>
-                    <a id="account-signout" class="button" href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>
-                </span>
+      <header>
+        <a class="brand small" href="/" title="Home"
+          ><svg class="logo"><use href="#icon-cup" /></svg
+          ><span id="title-text"></span
+        ></a>
+        <span id="status" class="pill">Connecting...</span>
+        <span class="spacer"></span>
+        <span class="menu">
+          <span id="avatars" aria-label="People in the session"></span>
+          <span id="account-menu" class="popover account" hidden>
+            <span class="muted">Signed in as</span>
+            <strong id="account-name"></strong>
+            <a
+              id="account-signout"
+              class="button"
+              href="/.auth/logout?post_logout_redirect_uri=/"
+              >Sign out</a
+            >
+          </span>
+        </span>
+        <span id="host-controls" hidden>
+          <button id="reclaim" title="Take control back">
+            <svg><use href="#icon-takeback" /></svg
+            ><span class="label">Take back</span>
+          </button>
+          <span id="upload-menu" class="menu">
+            <button
+              id="upload"
+              title="Upload files or a folder into the session (or drop them on the terminal)"
+            >
+              <svg><use href="#icon-upload" /></svg
+              ><span class="label">Upload</span>
+            </button>
+            <span id="upload-choices" class="popover" hidden>
+              <button id="upload-pick-files">Files...</button>
+              <button id="upload-pick-folder">Folder...</button>
             </span>
-            <span id="host-controls" hidden>
-                <button id="reclaim" title="Take control back"><svg><use href="#icon-takeback"/></svg><span class="label">Take back</span></button>
-                <span id="upload-menu" class="menu">
-                    <button id="upload" title="Upload files or a folder into the session (or drop them on the terminal)"><svg><use href="#icon-upload"/></svg><span class="label">Upload</span></button>
-                    <span id="upload-choices" class="popover" hidden>
-                        <button id="upload-pick-files">Files...</button>
-                        <button id="upload-pick-folder">Folder...</button>
-                    </span>
-                </span>
-                <button id="download" title="Download a file or folder from the session"><svg><use href="#icon-download"/></svg><span class="label">Download</span></button>
-                <input id="upload-files" type="file" multiple hidden>
-                <input id="upload-folder" type="file" webkitdirectory hidden>
-                <button id="share-toggle" title="People and sharing"><svg><use href="#icon-people"/></svg><span class="label">People</span></button>
-            </span>
-            <button id="hand" hidden><svg><use href="#icon-hand"/></svg><span>Raise hand</span></button>
-            <button id="copy-link" title="Copy the session's link"><svg><use href="#icon-link"/></svg><span class="label">Copy link</span></button>
-            <button id="end" class="danger" title="End the session for everyone" hidden><svg><use href="#icon-end"/></svg><span class="label">End</span></button>
-        </header>
-        <div id="body">
-            <main id="screen" tabindex="0">
-                <div id="starting" class="starting" hidden>
-                    <span class="spinner" aria-hidden="true"></span>
-                    <strong>Starting the session...</strong>
-                    <span id="starting-detail" class="muted"></span>
-                </div>
-                <div id="grid">
-                    <canvas id="canvas" hidden></canvas>
-                    <div id="terminal"></div>
-                    <div id="cursor" hidden></div>
-                    <div id="pointers"></div>
-                </div>
-                <span id="probe" aria-hidden="true">MMMMMMMMMM</span>
-            </main>
-            <aside id="share" hidden>
-                <div class="drawer-head">
-                    <h2>People</h2>
-                    <button id="share-close" class="icon quiet" title="Close"><svg><use href="#icon-close"/></svg></button>
-                </div>
-                <ul id="member-list"></ul>
-                <h2>Who can join</h2>
-                <label class="switch"><input type="checkbox" id="link-sharing"> Anyone signed in who has the link</label>
-                <p class="muted">Or only the people you invite:</p>
-                <ul id="invite-list"></ul>
-                <form id="invite-form">
-                    <select id="invite-provider" aria-label="Sign-in provider"></select>
-                    <input id="invite-name" required maxlength="254" placeholder="username or email" aria-label="Name">
-                    <button class="primary">Invite</button>
-                </form>
-                <p id="share-error" class="error" hidden></p>
-            </aside>
-            <div id="away" class="banner" role="status" hidden></div>
-            <div id="notice" class="toast" role="status" hidden></div>
-        </div>
+          </span>
+          <button
+            id="download"
+            title="Download a file or folder from the session"
+          >
+            <svg><use href="#icon-download" /></svg
+            ><span class="label">Download</span>
+          </button>
+          <input id="upload-files" type="file" multiple hidden />
+          <input id="upload-folder" type="file" webkitdirectory hidden />
+          <button id="share-toggle" title="People and sharing">
+            <svg><use href="#icon-people" /></svg
+            ><span class="label">People</span>
+          </button>
+        </span>
+        <button id="hand" hidden>
+          <svg><use href="#icon-hand" /></svg><span>Raise hand</span>
+        </button>
+        <button id="copy-link" title="Copy the session's link">
+          <svg><use href="#icon-link" /></svg
+          ><span class="label">Copy link</span>
+        </button>
+        <button
+          id="end"
+          class="danger"
+          title="End the session for everyone"
+          hidden
+        >
+          <svg><use href="#icon-end" /></svg><span class="label">End</span>
+        </button>
+      </header>
+      <div id="body">
+        <main id="screen" tabindex="0">
+          <div id="starting" class="starting" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <strong>Starting the session...</strong>
+            <span id="starting-detail" class="muted"></span>
+          </div>
+          <div id="grid">
+            <canvas id="canvas" hidden></canvas>
+            <div id="terminal"></div>
+            <div id="cursor" hidden></div>
+            <div id="pointers"></div>
+          </div>
+          <span id="probe" aria-hidden="true">MMMMMMMMMM</span>
+        </main>
+        <aside id="share" hidden>
+          <div class="drawer-head">
+            <h2>People</h2>
+            <button id="share-close" class="icon quiet" title="Close">
+              <svg><use href="#icon-close" /></svg>
+            </button>
+          </div>
+          <ul id="member-list"></ul>
+          <h2>Who can join</h2>
+          <label class="switch"
+            ><input type="checkbox" id="link-sharing" /> Anyone signed in who
+            has the link</label
+          >
+          <p class="muted">Or only the people you invite:</p>
+          <ul id="invite-list"></ul>
+          <form id="invite-form">
+            <select id="invite-provider" aria-label="Sign-in provider"></select>
+            <input
+              id="invite-name"
+              required
+              maxlength="254"
+              placeholder="username or email"
+              aria-label="Name"
+            />
+            <button class="primary">Invite</button>
+          </form>
+          <p id="share-error" class="error" hidden></p>
+        </aside>
+        <div id="away" class="banner" role="status" hidden></div>
+        <div id="notice" class="toast" role="status" hidden></div>
+      </div>
     </div>
-</body>
+  </body>
 </html>
