@@ -297,6 +297,7 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
 
 #image-picker {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin: 0 0 14px;
@@ -306,9 +307,14 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     color: var(--muted);
 }
 
-#image-picker select,
-#own-image {
+#image-picker select {
     flex: 1;
+    min-width: 0;
+}
+
+/* An image reference gets a line of its own, below the picker, the card's full width. */
+#own-image {
+    flex: 1 1 100%;
     min-width: 0;
 }
 
