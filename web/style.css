@@ -960,6 +960,12 @@ button:disabled {
     white-space: pre;
 }
 
+/* Each row's line, a row tall even when it's blank (an empty line would collapse and pull the rows below it up, off
+   their cells, so selecting would copy the wrong text). */
+#grid.cells #terminal > div {
+    min-height: 1lh;
+}
+
 /* A character that isn't ASCII, boxed to its cells' width so the rest of the line stays on its cells. */
 #grid.cells #terminal .cell {
     display: inline-block;

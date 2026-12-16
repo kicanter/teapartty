@@ -290,7 +290,7 @@ test("raised hands reach the host live, giving control lowers them, and removed 
     // Harry raises his hand. Kieran's list shows it without reloading.
     await harry.bringToFront();
     await harry.click("#hand");
-    await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Lower hand");
+    await harry.waitForFunction(() => document.getElementById("hand")!.textContent!.trim() === "Lower hand");
     await kieran.bringToFront();
     await kieran.click("#share-toggle");
     // Pushed, not waiting for the page's periodic refresh.
@@ -302,7 +302,7 @@ test("raised hands reach the host live, giving control lowers them, and removed 
         [...item.querySelectorAll("button")].find(button => button.textContent === "Give control")!.click();
     });
     await waitForStatus(harry, "You have control");
-    await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Raise hand", { timeout: 10000 });
+    await harry.waitForFunction(() => document.getElementById("hand")!.textContent!.trim() === "Raise hand", { timeout: 10000 });
 
     // Removing Harry disconnects him, gives control back, and keeps him out even with link sharing on.
     await kieran.bringToFront();
@@ -603,6 +603,22 @@ test("the lobby lists your open sessions to rejoin, and the logo leads there", a
     assert.equal(await kieran.$eval("#session-list a", link => new URL((link as HTMLAnchorElement).href).pathname), path);
     await Promise.all([kieran.waitForNavigation(), kieran.click("#session-list a")]);
     await waitForStatus(kieran, "You have control");
+});
+
+test("blank rows keep their height in the text layer, so selecting copies the row under the pointer", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran");
+    await typeLine(kieran, "clear; printf '\\n\\n%s\\n' blank-rows-$((6*7))");
+    await waitForScreen(kieran, "blank-rows-42");
+    // Every line sits on its row: the same height, one after another, blank ones included.
+    const lines = await kieran.$$eval("#terminal > div", divs => divs.map(div => ({
+        top: (div as HTMLElement).offsetTop, height: (div as HTMLElement).offsetHeight, text: div.textContent ?? "",
+    })));
+    const height = lines[0].height;
+    assert.ok(height > 0);
+    lines.forEach((line, index) => assert.deepEqual([line.top, line.height], [index * height, height], `row ${index}`));
+    const row = lines.findIndex(line => line.text === "blank-rows-42");
+    assert.equal(row, 2, JSON.stringify(lines.slice(0, 5)));
 });
 
 test("the lobby starts a session ahead of time with the image last picked, and New session opens that one", async () => {
