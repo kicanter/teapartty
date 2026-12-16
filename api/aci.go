@@ -57,6 +57,7 @@ func (c *containerSandboxes) start(ctx context.Context, config sandboxConfig) er
 						{Name: to.Ptr("WEBPUBSUB_URL"), SecureValue: to.Ptr(config.webPubSubURL)},
 						{Name: to.Ptr("SESSION_ID"), Value: to.Ptr(config.sessionID)},
 						{Name: to.Ptr("HOST_USER_ID"), Value: to.Ptr(config.hostUserID)},
+						{Name: to.Ptr("HOST_NAME"), Value: to.Ptr(config.hostName)},
 					},
 				},
 			}},

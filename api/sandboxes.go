@@ -17,6 +17,26 @@ type sandboxConfig struct {
 	webPubSubURL string // carries the daemon's access token
 	sessionID    string
 	hostUserID   string // scoped
+	hostName     string // for the shell's prompt, see promptName
+}
+
+// The host's name as the shell's prompt shows it: their GitHub login or the start of their email address, lowercased,
+// only letters, digits, '.', '_' and '-', at most 32 long. "host" when nothing's left.
+func promptName(name string) string {
+	name, _, _ = strings.Cut(strings.ToLower(name), "@")
+	var kept strings.Builder
+	for _, character := range name {
+		if kept.Len() >= 32 {
+			break
+		}
+		if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || strings.ContainsRune("._-", character) {
+			kept.WriteRune(character)
+		}
+	}
+	if kept.Len() == 0 {
+		return "host"
+	}
+	return kept.String()
 }
 
 type sandboxInfo struct {
@@ -64,7 +84,8 @@ func (l *localSandboxes) start(ctx context.Context, config sandboxConfig) error 
 	command.Dir = directory
 	// The daemon's own settings, plus our environment (PATH, HOME, the shell's config) for the shell it starts.
 	command.Env = append(os.Environ(),
-		"WEBPUBSUB_URL="+config.webPubSubURL, "SESSION_ID="+config.sessionID, "HOST_USER_ID="+config.hostUserID)
+		"WEBPUBSUB_URL="+config.webPubSubURL, "SESSION_ID="+config.sessionID, "HOST_USER_ID="+config.hostUserID,
+		"HOST_NAME="+config.hostName)
 	command.Stdout = prefixWriter("[daemon " + config.sessionID + "] ")
 	command.Stderr = command.Stdout
 	command.SysProcAttr = daemonProcessAttributes()

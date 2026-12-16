@@ -566,3 +566,19 @@ func TestFunctionTriggerAcceptsEveryRouteMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptName(t *testing.T) {
+	for name, want := range map[string]string{
+		"kieran":                "kieran",
+		"Kieran.Canter@gt.edu":  "kieran.canter",
+		"Harry Potter":          "harrypotter",
+		"%F{red}x":              "fredx",
+		"":                      "host",
+		"!!!":                   "host",
+		strings.Repeat("a", 40): strings.Repeat("a", 32),
+	} {
+		if got := promptName(name); got != want {
+			t.Errorf("promptName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

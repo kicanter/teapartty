@@ -176,7 +176,32 @@ is_executable :: proc(path: string) -> bool {
 }
 
 // The daemon's own settings, which the container's shell doesn't get for security purposes.
-DAEMON_ENV :: []string{"WEBPUBSUB_URL", "SESSION_ID", "HOST_USER_ID", "SESSION_SHELL", "SESSION_UID", "SESSION_GID"}
+DAEMON_ENV :: []string {
+    "WEBPUBSUB_URL",
+    "SESSION_ID",
+    "HOST_USER_ID",
+    "HOST_NAME",
+    "SESSION_SHELL",
+    "SESSION_UID",
+    "SESSION_GID",
+}
+
+// For the shell's prompt (see sandbox/zshrc): TEAPARTTY_USER, the host's name (HOST_NAME), and TEAPARTTY_SESSION, the
+// start of the session id. Only letters, digits, '.', '_' and '-' get through, so neither can inject prompt escapes.
+PROMPT_NAME_MAX :: 32
+PROMPT_SESSION_LENGTH :: 6
+
+prompt_safe :: proc(text: string, limit: int) -> (string, bool) {
+    if len(text) == 0 || len(text) > limit {return "", false}
+    for character in transmute([]u8)text {
+        switch character {
+        case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '.', '_', '-':
+        case:
+            return "", false
+        }
+    }
+    return text, true
+}
 
 // The user the shell runs as: SESSION_UID and SESSION_GID (both or neither). Unset means the daemon's own user.
 // Switching needs the daemon to run as root, as it does in the session image.
@@ -209,6 +234,25 @@ shell_env :: proc(allocator := context.allocator) -> []cstring {
             if strings.has_prefix(kv, name) && strings.has_prefix(kv[len(name):], "=") {continue vars}
         }
         append(&env_vars, strings.clone_to_cstring(kv, allocator))
+    }
+    if name, ok := prompt_safe(os.get_env("HOST_NAME", context.temp_allocator), PROMPT_NAME_MAX); ok {
+        append(
+            &env_vars,
+            strings.clone_to_cstring(
+                strings.concatenate({"TEAPARTTY_USER=", name}, context.temp_allocator),
+                allocator,
+            ),
+        )
+    }
+    session_id := os.get_env("SESSION_ID", context.temp_allocator)
+    if short, ok := prompt_safe(session_id[:min(len(session_id), PROMPT_SESSION_LENGTH)], PROMPT_SESSION_LENGTH); ok {
+        append(
+            &env_vars,
+            strings.clone_to_cstring(
+                strings.concatenate({"TEAPARTTY_SESSION=", short}, context.temp_allocator),
+                allocator,
+            ),
+        )
     }
     append(&env_vars, "TERM=xterm-256color", nil)
     return env_vars[:]

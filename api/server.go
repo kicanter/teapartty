@@ -158,7 +158,7 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 	}
 	daemonURL, err := s.realtime.clientURL(ctx, daemonUserID(created.ID), daemonRoles(created.ID), daemonTokenLifetime)
 	if err == nil {
-		err = s.sandboxes.start(ctx, sandboxConfig{webPubSubURL: daemonURL, sessionID: created.ID, hostUserID: caller.user.scoped(created.ID)})
+		err = s.sandboxes.start(ctx, sandboxConfig{webPubSubURL: daemonURL, sessionID: created.ID, hostUserID: caller.user.scoped(created.ID), hostName: promptName(caller.name)})
 	}
 	if err != nil {
 		s.store.update(context.WithoutCancel(ctx), created.ID, func(stored *session) bool { stored.end(); return true })

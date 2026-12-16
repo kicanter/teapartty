@@ -17,7 +17,7 @@ devcontainer/run.sh make release PKG=daemon
 
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
-cp build/teaparttyd sandbox/Dockerfile "$context"
+cp build/teaparttyd sandbox/Dockerfile sandbox/zshrc sandbox/bashrc "$context"
 docker build \
     --build-arg SESSION_SHELL="${SESSION_SHELL:-zsh}" \
     ${SESSION_PACKAGES+--build-arg SESSION_PACKAGES="$SESSION_PACKAGES"} \

@@ -1,0 +1,12 @@
+# The session shell's bash setup, when the image is built with SESSION_SHELL=bash (installed as ~/.bashrc).
+
+# The prompt: <host>@teapartty-<session> <directory> $, e.g. kieran@teapartty-k3p9xq ~/project $
+# teaparttyd sets TEAPARTTY_USER and TEAPARTTY_SESSION (letters, digits, '.', '_' and '-' only).
+PS1='\[\e[38;5;150m\]${TEAPARTTY_USER:-\u}@teapartty-${TEAPARTTY_SESSION:-local}\[\e[0m\] \[\e[38;5;180m\]\w\[\e[0m\] \$ '
+
+HISTSIZE=10000
+shopt -s histappend
+
+alias ls='ls --color=auto'
+alias ll='ls -lah'
+alias grep='grep --color=auto'

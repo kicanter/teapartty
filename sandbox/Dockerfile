@@ -16,12 +16,11 @@ RUN for package in $SESSION_SHELL $SESSION_PACKAGES; do \
         ca-certificates libcurl4t64 libstdc++6 tini "$SESSION_SHELL" $SESSION_PACKAGES \
     && rm -rf /var/lib/apt/lists/*
 
-# The user the shell runs as. A zsh one gets Debian's recommended .zshrc, because zsh runs an interactive first-run
-# wizard for a user with no startup files.
-RUN useradd --create-home --uid 1000 --user-group --shell "$(command -v "$SESSION_SHELL")" teapartty \
-    && if [ "$SESSION_SHELL" = zsh ]; then \
-        install -o teapartty -g teapartty -m 644 /etc/zsh/newuser.zshrc.recommended /home/teapartty/.zshrc; \
-    fi
+# The user the shell runs as, with our shell setup (sandbox/zshrc and bashrc: the prompt, history, completion). A zsh
+# user needs a .zshrc anyway, or zsh starts an interactive first-run wizard.
+RUN useradd --create-home --uid 1000 --user-group --shell "$(command -v "$SESSION_SHELL")" teapartty
+COPY --chown=teapartty:teapartty zshrc /home/teapartty/.zshrc
+COPY --chown=teapartty:teapartty bashrc /home/teapartty/.bashrc
 
 COPY teaparttyd /usr/local/bin/teaparttyd
 

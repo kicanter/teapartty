@@ -85,6 +85,25 @@ test("the shell doesn't get the daemon's settings, so its Web PubSub token stays
     assert.equal(await exited(daemon.process), 0, daemon.log());
 });
 
+test("the shell gets the host's name and a short session id for its prompt, and only if they're safe", async () => {
+    const port = freePort();
+    await startEmulator(port);
+    const check = async (session: string, hostName: string) => {
+        const daemon = await startDaemon(port, session, "kieran", { SESSION_SHELL: "bash", HOST_NAME: hostName });
+        const kieran = await connectUser(port, session, "kieran");
+        await kieran.type('echo "prompt: ${TEAPARTTY_USER:-none} ${TEAPARTTY_SESSION:-none} ${HOST_NAME:-none}" end-$((1+1))\r', 1);
+        await kieran.waitForOutput("end-2");
+        const line = /prompt: (\S+) (\S+) (\S+) end-2/.exec(kieran.output());
+        await kieran.type("exit\r", 1);
+        assert.equal(await exited(daemon.process), 0, daemon.log());
+        return line?.slice(1);
+    };
+    // HOST_NAME itself stays the daemon's, like its other settings.
+    assert.deepEqual(await check("k3p9xqabc", "kieran.c"), ["kieran.c", "k3p9xq", "none"]);
+    // A name that could inject prompt escapes (% for zsh, \ for bash) isn't passed on at all.
+    assert.deepEqual(await check("k3p9xqdef", "a%F{red}b"), ["none", "k3p9xq", "none"]);
+});
+
 test("SESSION_UID and SESSION_GID must be numbers, and switching to another user needs root (Usage, 2)", async () => {
     const run = (env: Record<string, string>) => exited(track(spawn(DAEMON, [], {
         env: { ...process.env, WEBPUBSUB_URL: daemonUrl(freePort(), "nowhere"), SESSION_ID: "nowhere", HOST_USER_ID: "kieran", ...env },
