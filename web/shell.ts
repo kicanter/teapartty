@@ -1025,7 +1025,10 @@ let currentController = "";
 let ended = false; // shown a final message, so don't reconnect
 
 // Opens the WebSocket. After a reconnect the screen may have missed output, so the client asks for a fresh snapshot.
-function connect(connectionUrl: string, reconnecting: boolean) {
+let clientReady = false; // client_init has run
+let retryTimer: number | undefined;
+
+function connect(connectionUrl: string) {
     socket = new WebSocket(connectionUrl, "json.webpubsub.azure.v1");
     nextAckId = 1;
     socket.addEventListener("open", () => {
@@ -1041,18 +1044,22 @@ function connect(connectionUrl: string, reconnecting: boolean) {
             document.body.classList.remove("disconnected");
             reconnectDelay = 1000;
             socket.send(JSON.stringify({ type: "joinGroup", group: POINTERS, ackId: nextAckId++ }));
-            if (reconnecting) {
+            // The client is set up on the first connection that opens, which isn't the first one tried if that never
+            // got through (the client wouldn't know who it is, and would ignore the snapshots sent to it).
+            if (clientReady) {
                 wasm.client_resync();
                 refreshMembers();
             } else {
+                clientReady = true;
                 wasm.client_init(pass(encoder.encode(user)), isHost ? 1 : 0);
                 screen.focus();
             }
             sendSize();
-            // Until a snapshot arrives, keep asking: the daemon may still be starting.
-            const retry = setInterval(() => {
-                if (started) clearInterval(retry);
-                else wasm.client_retry();
+            // Until a snapshot arrives, keep asking: the daemon may still be starting. One timer, however many times
+            // this reconnects.
+            retryTimer ??= setInterval(() => {
+                if (!started) return wasm.client_retry();
+                clearInterval(retryTimer);
             }, 2000);
             return;
         }
@@ -1089,7 +1096,7 @@ let reconnectDelay = 1000;
 async function reconnect() {
     const joined = await call("POST", `/api/v1/sessions/${sessionID}/join`).catch(() => ({ status: 0, body: {} as any }));
     if (joined.status === 200) {
-        connect(joined.body.connectionUrl, true);
+        connect(joined.body.connectionUrl);
         return;
     }
     if (joined.status === 410 || joined.status === 404) return finish("This session has ended.");
@@ -1142,7 +1149,7 @@ async function joinSession(id: string) {
     }
 
     status.textContent = session.status === "starting" ? "Starting the session..." : "Connecting...";
-    connect(joined.body.connectionUrl, false);
+    connect(joined.body.connectionUrl);
 
     // The terminal's area changes with the window, and with the header when it wraps (e.g. once the host's buttons
     // show).

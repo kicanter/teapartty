@@ -463,3 +463,28 @@ test("copying the link says who it lets in, and changes nothing", async () => {
     assert.equal(await kieran.$eval("#link-sharing", box => (box as HTMLInputElement).checked), false);
     assert.equal((await sessionRecord(kieran)).linkSharing, false);
 });
+
+test("if the first connection never opens, a later one still shows the screen", async () => {
+    const stack = await startStack();
+    const context = await (await launch()).createBrowserContext();
+    const page = await context.newPage();
+    page.on("pageerror", error => console.error("kieran page error:", error));
+    // The first WebSocket goes nowhere, like a tunnel that isn't up yet.
+    await page.evaluateOnNewDocument(() => {
+        const Real = WebSocket;
+        let first = true;
+        (window as any).WebSocket = class extends Real {
+            constructor(url: string | URL, protocols?: string | string[]) {
+                super(first ? "ws://127.0.0.1:9/" : url, protocols);
+                first = false;
+            }
+        };
+    });
+    const query = new URLSearchParams({ name: "kieran", post_login_redirect_uri: "/" });
+    await page.goto(`${stack.webURL}/.auth/login/github?${query}`);
+    await page.waitForSelector("#lobby:not([hidden])");
+    await Promise.all([page.waitForNavigation(), page.click("#create button")]);
+    await waitForStatus(page, "You have control", 15000);
+    await typeLine(page, "echo reconnected-$((40+2))");
+    await waitForScreen(page, "reconnected-42");
+});
