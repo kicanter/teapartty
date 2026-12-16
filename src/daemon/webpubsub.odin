@@ -39,7 +39,7 @@ Web_PubSub_Error :: enum {
 // A frame from the service. Only the fields we use, `data` is decoded separately (see `decode_data()`).
 Frame :: struct {
     type:         string, // "message", "ack", or "system"
-    from:         string, // for messages: "group" or "server"
+    from:         string, // for messages: "group" (including the REST API's sends to a group, in Azure) or "server"
     group:        string,
     from_user_id: string `json:"fromUserId"`,
     event:        string, // for system frames: "connected" or "disconnected"

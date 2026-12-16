@@ -315,11 +315,13 @@ end_reject_run :: proc(session: ^Session) {
 handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub_Error {
     header, ok := decode_data(lib.In_Header, raw, context.temp_allocator)
     if !ok {return .None}
-    // Users' messages come through the group, stamped by the service with who sent them. Messages from Azure Functions
-    // come from the server and have no sender.
-    from_server := frame.from == "server"
+    // Users' messages come through the group, stamped by the service with who sent them: every connection's token has a
+    // user id, and the hub takes no anonymous connections. Messages from Azure Functions (the REST API) have no sender.
+    // Azure delivers those as group messages without fromUserId, the emulator marks them from the server.
+    in_group := frame.from == "group" && frame.group == session.in_group
+    from_server := frame.from == "server" || (in_group && frame.from_user_id == "")
     sender := frame.from_user_id
-    if !from_server && (frame.from != "group" || frame.group != session.in_group) {return .None}
+    if !from_server && !in_group {return .None}
     who := sender if !from_server else "server"
     // A number that isn't an In_Message_Type (e.g. an `out` type sent to `in`) would match no case below.
     if !reflect.enum_value_has_name(header.type) {
