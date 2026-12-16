@@ -223,7 +223,7 @@ export class Renderer {
         const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true });
         if (!gl) return null;
         const style = getComputedStyle(document.documentElement);
-        const colors = { fg: parseColor(style.getPropertyValue("--foreground")), bg: parseColor(style.getPropertyValue("--background")) };
+        const colors = { fg: parseColor(style.getPropertyValue("--terminal-fg")), bg: parseColor(style.getPropertyValue("--terminal-bg")) };
         try {
             return new Renderer(gl, canvas, textLayer, probe, colors);
         } catch (error) {

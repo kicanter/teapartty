@@ -175,7 +175,12 @@ const imports = {
             if (controller === user && myHandRaised()) setHand(false);
             const who = controller === user ? "You have" : `${nameOf(controller)} has`;
             const why = CONTROL_REASONS[reason] ? ` (${CONTROL_REASONS[reason]})` : "";
-            status.textContent = `${who} control${why}.${isHost ? " You're the host." : ""}`;
+            status.textContent = `${who} control${why}`;
+            status.title = isHost ? "You're the host: you decide who types." : "The host decides who types. Raise your hand to ask.";
+            status.classList.toggle("mine", controller === user);
+            status.style.setProperty("--dot", colorOf(controller));
+            if (currentView) renderAvatars(currentView.members);
+            if (currentView && isHost) renderMemberList(currentView.members);
             status.dataset.epoch = String(epoch);
             status.dataset.controller = controller;
         },
@@ -235,7 +240,7 @@ function showNotice(text: string) {
     notice.textContent = text;
     notice.hidden = false;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { notice.hidden = true; }, 3000);
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
 }
 
 // --- sizing ---
@@ -258,7 +263,7 @@ let zoom = 1;
 function fitToWindow() {
     const cell = cellSize();
     const width = gridSize.cols * cell.width;
-    zoom = isHost || width === 0 ? 1 : Math.min(1, (screen.clientWidth - 2) / width);
+    zoom = isHost || width === 0 ? 1 : Math.min(1, (screenContent().width - 2) / width);
     const grid = element("grid");
     grid.style.zoom = String(zoom);
     // The whole terminal, not just the lines printed so far, so pointers work over its empty part too.
@@ -368,11 +373,21 @@ screen.addEventListener("wheel", event => {
 // The cursor is hollow while the terminal isn't focused.
 for (const type of ["focus", "blur"]) screen.addEventListener(type, () => { if (renderer) wasm.client_redraw(); });
 
+// The screen's room for the terminal: inside its padding.
+function screenContent(): { width: number; height: number } {
+    const style = getComputedStyle(screen);
+    return {
+        width: screen.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        height: screen.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+    };
+}
+
 // The host's window decides the PTY size. Everyone else scrolls.
 function sendSize() {
     if (!isHost) return;
     const cell = cellSize();
-    wasm.client_resize(Math.floor(screen.clientWidth / cell.width), Math.floor(screen.clientHeight / cell.height));
+    const { width, height } = screenContent();
+    wasm.client_resize(Math.floor(width / cell.width), Math.floor(height / cell.height));
 }
 
 // --- keyboard ---
@@ -527,9 +542,17 @@ function showLobby(name: string) {
         });
     }
     const lobby = element("lobby");
-    lobby.addEventListener("dragover", event => event.preventDefault());
+    const dropzone = element("seed");
+    lobby.addEventListener("dragover", event => {
+        event.preventDefault();
+        dropzone.classList.add("dragging");
+    });
+    lobby.addEventListener("dragleave", event => {
+        if (!lobby.contains(event.relatedTarget as Node)) dropzone.classList.remove("dragging");
+    });
     lobby.addEventListener("drop", async event => {
         event.preventDefault();
+        dropzone.classList.remove("dragging");
         setSeeds(...await droppedItems(event.dataTransfer));
     });
 
@@ -558,12 +581,13 @@ function updateMembers(session: SessionView) {
     currentView = session;
     names = new Map(session.members.map(member => [member.userId, member.name]));
     updateHandButton();
+    renderAvatars(session.members);
     if (isHost) renderMemberList(session.members);
     const selected = giveUser.value;
     giveUser.replaceChildren(...session.members
         .filter(member => member.userId !== user)
         .map(member => new Option(
-            `${member.handRaised ? "\u270b " : ""}${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.online ? "" : ", offline"}`,
+            `${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.handRaised ? ", hand raised" : ""}${member.online ? "" : ", offline"}`,
             member.userId)));
     if ([...giveUser.options].some(option => option.value === selected)) giveUser.value = selected;
 
@@ -586,7 +610,57 @@ const myHandRaised = () => currentView?.members.find(member => member.userId ===
 function updateHandButton() {
     const button = element("hand");
     button.hidden = isHost;
-    button.textContent = myHandRaised() ? "Lower hand" : "Raise hand";
+    button.querySelector("span")!.textContent = myHandRaised() ? "Lower hand" : "Raise hand";
+    button.setAttribute("aria-pressed", String(myHandRaised()));
+}
+
+// --- avatars ---
+
+// A person's initials, in their pointer color, ringed if they have control, with a hand if it's raised.
+function avatar(member: Member): HTMLElement {
+    const badge = document.createElement("span");
+    badge.className = "avatar";
+    const words = member.name.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    badge.textContent = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+    badge.style.setProperty("--color", colorOf(member.userId));
+    badge.classList.toggle("controller", member.userId === currentController);
+    badge.classList.toggle("offline", !member.online);
+    if (member.handRaised) badge.append(icon("hand", "hand"));
+    return badge;
+}
+
+function icon(name: string, className = ""): HTMLElement {
+    const wrapper = document.createElement("span");
+    wrapper.className = className;
+    wrapper.innerHTML = `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`;
+    return wrapper;
+}
+
+const AVATARS_SHOWN = 6;
+
+// The header's row of avatars. The host gives control by clicking one.
+function renderAvatars(members: Member[]) {
+    const sorted = [...members].sort((a, b) => Number(b.online) - Number(a.online));
+    const shown = sorted.slice(0, AVATARS_SHOWN).map(member => {
+        const state = [member.userId === user ? "you" : "", member.online ? "" : "offline", member.handRaised ? "hand raised" : "",
+            member.userId === currentController ? "has control" : ""].filter(Boolean).join(", ");
+        const badge = avatar(member);
+        badge.title = state ? `${member.name} (${state})` : member.name;
+        if (isHost && member.userId !== currentController && member.online) {
+            badge.classList.add("giveable");
+            badge.title += ". Click to give control.";
+            badge.addEventListener("click", () => wasm.client_control(Control_Op.Give, pass(encoder.encode(member.userId))));
+        }
+        return badge;
+    });
+    if (sorted.length > AVATARS_SHOWN) {
+        const more = document.createElement("span");
+        more.className = "avatar more";
+        more.textContent = `+${sorted.length - AVATARS_SHOWN}`;
+        more.title = sorted.slice(AVATARS_SHOWN).map(member => member.name).join(", ");
+        shown.push(more);
+    }
+    element("avatars").replaceChildren(...shown);
 }
 
 async function setHand(raised: boolean) {
@@ -599,14 +673,29 @@ element("hand").addEventListener("click", () => setHand(!myHandRaised()));
 function renderMemberList(members: Member[]) {
     element("member-list").replaceChildren(...members.map(member => {
         const item = document.createElement("li");
+        const who = document.createElement("span");
+        who.className = "who";
+        const name = document.createElement("span");
+        name.className = "name";
+        name.append(member.name, " ", providerBadge(providerOf(member.userId)));
         const state = document.createElement("span");
         state.className = "state";
         state.textContent = [member.userId === user ? "you, host" : "", member.online ? "online" : "offline",
-            member.handRaised ? "\u270b hand raised" : "", member.userId === currentController ? "has control" : ""]
+            member.handRaised ? "hand raised" : "", member.userId === currentController ? "has control" : ""]
             .filter(Boolean).join(", ");
-        item.append(providerBadge(providerOf(member.userId)), member.name, state);
+        who.append(name, state);
+        item.append(avatar(member), who);
         if (member.userId !== user) {
+            const actions = document.createElement("span");
+            actions.className = "actions";
+            if (member.online && member.userId !== currentController) {
+                const give = document.createElement("button");
+                give.textContent = "Give control";
+                give.addEventListener("click", () => wasm.client_control(Control_Op.Give, pass(encoder.encode(member.userId))));
+                actions.append(give);
+            }
             const remove = document.createElement("button");
+            remove.className = "danger";
             remove.textContent = "Remove";
             remove.addEventListener("click", async () => {
                 if (!confirm(`Remove ${member.name}? They can't come back unless you invite them.`)) return;
@@ -614,7 +703,8 @@ function renderMemberList(members: Member[]) {
                 if (removed.status === 200) updateMembers(removed.body);
                 else showNotice(removed.body.error ?? `Couldn't remove (${removed.status}).`);
             });
-            item.append(remove);
+            actions.append(remove);
+            item.append(actions);
         }
         return item;
     }));
@@ -745,7 +835,8 @@ async function sendBatch(checked: Checked) {
     };
     batch = current;
     const button = element("upload");
-    button.textContent = "Cancel upload";
+    button.querySelector("span")!.textContent = "Cancel upload";
+    button.classList.add("busy");
     for (const upload of checked.sendable) {
         if (current.cancelled || socket?.readyState !== WebSocket.OPEN) break;
         const started = Date.now();
@@ -754,7 +845,8 @@ async function sendBatch(checked: Checked) {
         if (current.total > 1) showNotice(`Uploading ${current.sent} of ${current.total}...`);
         await new Promise(resolve => setTimeout(resolve, Math.max(0, 1000 / UPLOADS_PER_SECOND - (Date.now() - started))));
     }
-    button.textContent = "Upload";
+    button.querySelector("span")!.textContent = "Upload";
+    button.classList.remove("busy");
     // The rest of the results may still be on their way. Wait a moment for them, then report.
     const waitUntil = Date.now() + 5000;
     while (current.answered < current.sent && Date.now() < waitUntil) await new Promise(resolve => setTimeout(resolve, 100));
@@ -858,7 +950,15 @@ async function saveAccess(wanted: { linkSharing: boolean; invited: Invite[] }) {
 
 function setUpSharing() {
     element("invite-provider").replaceChildren(...Object.entries(PROVIDERS).map(([id, name]) => new Option(name, id)));
-    element("share-toggle").addEventListener("click", () => { element("share").hidden = !element("share").hidden; });
+    const drawer = element("share");
+    element("share-toggle").addEventListener("click", () => { drawer.hidden = !drawer.hidden; });
+    element("share-close").addEventListener("click", () => { drawer.hidden = true; });
+    drawer.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+            drawer.hidden = true;
+            screen.focus();
+        }
+    });
     element("link-sharing").addEventListener("change", event =>
         saveAccess({ ...access, linkSharing: (event.target as HTMLInputElement).checked }));
     element("invite-form").addEventListener("submit", event => {

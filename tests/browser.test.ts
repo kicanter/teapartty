@@ -220,9 +220,12 @@ test("the PTY takes the host's window size, not a guest's", async () => {
     const expected = await kieran.evaluate(() => {
         const probe = document.getElementById("probe")!.getBoundingClientRect();
         const screen = document.getElementById("screen")!;
+        const style = getComputedStyle(screen);
+        const width = screen.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const height = screen.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
         // The WebGL renderer rounds a cell to whole device pixels.
         const snap = (size: number) => Math.max(1, Math.round(size * devicePixelRatio)) / devicePixelRatio;
-        return `${Math.floor(screen.clientHeight / snap(probe.height))} ${Math.floor(screen.clientWidth / snap(probe.width / 10))}`;
+        return `${Math.floor(height / snap(probe.height))} ${Math.floor(width / snap(probe.width / 10))}`;
     });
     await until(() => stack.apiLog().includes("resized from"), 10000, () => `no resize:\n${stack.apiLog()}`);
 
