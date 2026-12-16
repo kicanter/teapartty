@@ -9,6 +9,23 @@ Files to start a demo session with: drop this folder on the lobby (or pick it wi
 
 The uploaded files aren't executable, so run them with `bash`.
 
+## The demo image
+
+`image/` is a public image with all of this already in `/workspace` (executable), to start a session with through
+"Your own image..." in the lobby, which shows off images of your own too. It adds a small Odin project with a
+failing test and some git history (`cd project && odin test .`, then `lazygit`), and programs that exercise the terminal:
+btop, cmatrix, sl, `figlet hi | lolcat`, cowsay, toilet, tmux, nvim. The shell runs as `demo`, with sudo.
+
+Build and push it from the repo's root, on a machine with Docker (after `docker login ghcr.io`):
+
+```sh
+docker build --platform linux/amd64 -f demo/image/Dockerfile -t ghcr.io/<user>/teapartty-demo:1 .
+docker push ghcr.io/<user>/teapartty-demo:1
+```
+
+GitHub makes a new package private, so make it public once (the package's settings on GitHub, Change visibility).
+Start one session with it before presenting, so it's already copied into our registry and starts quickly on stage.
+
 ## A run sheet (about 5 minutes)
 
 1. Create the session with this folder, then `cd demo && bash intro.sh`.

@@ -88,7 +88,7 @@ for (const ownImage of OWN_IMAGES) {
             const kieran = await connectUser(port, session, "kieran");
             await kieran.type("echo here=$(pwd):$(id -u) done-$((1+1))\r", 1);
             await kieran.waitForOutput("done-2");
-            assert.match(kieran.output(), /here=\/workspace:0 done-2/);
+            assert.match(kieran.output(), /here=\/workspace:[0-9]+ done-2/);
             await kieran.type("exit\r", 1);
             assert.equal(await exited(container, 15000), 0, log);
         } finally {

@@ -1,0 +1,9 @@
+
+  teapartty demo. Everything here is in /workspace:
+    ./intro.sh           colors, styles, and box drawing
+    ./test.sh            fizzbuzz.sh has two bugs, fix them together
+    ./guess.sh           a guessing game to hand someone
+    cd project           odin run . prints a receipt, odin test . has a failing test,
+                         and lazygit shows its history
+  And to show off the terminal: btop, cmatrix, sl, figlet hi | lolcat, cowsay moo, tmux, nvim.
+
