@@ -59,15 +59,15 @@ resource "azuread_service_principal" "budget" {
   owners    = [data.azuread_client_config.current.object_id]
 }
 
-# Azure Monitor's webhook caller, a Microsoft app that's the same in every tenant ("AzNS AAD Webhook").
-resource "azuread_service_principal" "azure_monitor_webhook" {
-  client_id    = "461e8683-5575-4561-ac7f-899cc907d62a"
-  use_existing = true
+# Azure Monitor's webhook caller, a Microsoft app that's the same in every tenant ("AzNS AAD Webhook"). It's already
+# in the directory and isn't ours to manage, so it's only looked up.
+data "azuread_service_principal" "azure_monitor_webhook" {
+  client_id = "461e8683-5575-4561-ac7f-899cc907d62a"
 }
 
 resource "azuread_app_role_assignment" "azure_monitor_webhook" {
   app_role_id         = "7a2f4c1e-8a3b-4f7d-9c2e-5b1d6e8f0a3c"
-  principal_object_id = azuread_service_principal.azure_monitor_webhook.object_id
+  principal_object_id = data.azuread_service_principal.azure_monitor_webhook.object_id
   resource_object_id  = azuread_service_principal.budget.object_id
 }
 
