@@ -29,5 +29,6 @@ ENV SESSION_SHELL=$SESSION_SHELL SESSION_UID=1000 SESSION_GID=1000 \
     HOME=/home/teapartty USER=teapartty LOGNAME=teapartty
 WORKDIR /home/teapartty
 
-# tini is PID 1. It reaps processes orphaned by the shell, which teaparttyd doesn't wait for.
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/teaparttyd"]
+# tini reaps processes orphaned by the shell, which teaparttyd doesn't wait for. -s makes it a subreaper, since Container
+# Instances doesn't run the entrypoint as PID 1.
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/teaparttyd"]

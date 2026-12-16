@@ -8,7 +8,16 @@ cd "$(dirname "$0")/.."
 
 target="${1:-native}"
 case "$target" in
-native) zig_flags=(-Doptimize=ReleaseFast) ;;
+# Not for this machine's CPU (Zig's default), which can have instructions the machines it runs on lack, e.g. AVX-512 on
+# a build host but not on Azure Container Instances (the daemon then dies with SIGILL). x86-64-v2 (SSE4.2, 2009 on) runs
+# anywhere we deploy, and libghostty's SIMD paths still pick faster instructions at run time where the CPU has them.
+native)
+    case "$(uname -m)" in
+    x86_64) cpu=x86_64_v2 ;;
+    *) cpu=baseline ;;
+    esac
+    zig_flags=(-Doptimize=ReleaseFast "-Dcpu=$cpu")
+    ;;
 wasm32) zig_flags=(-Dtarget=wasm32-freestanding -Doptimize=ReleaseSmall) ;;
 *) echo "usage: $0 native|wasm32" >&2; exit 2 ;;
 esac
