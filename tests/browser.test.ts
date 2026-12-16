@@ -245,6 +245,34 @@ test("the PTY takes the host's window size, not a guest's", async () => {
         { timeout: 10000 }, expected);
 });
 
+test("the host's size gets through even if the first resizes are lost (the daemon wasn't listening yet)", async () => {
+    const stack = await startStack();
+    const context = await (await launch()).createBrowserContext();
+    const kieran = await context.newPage();
+    await kieran.setViewport({ width: 700, height: 400 });
+    // Drop every Resize the page sends for its first 3 seconds, as if the daemon were still starting (in Azure, a cold
+    // start takes longer than the page takes to send its size, even after the header settles).
+    await kieran.evaluateOnNewDocument(() => {
+        const send = WebSocket.prototype.send;
+        const until = performance.now() + 3000;
+        WebSocket.prototype.send = function (data) {
+            if (performance.now() < until && typeof data === "string" && data.includes("cols") && data.includes("rows")) {
+                (window as any).droppedResizes = ((window as any).droppedResizes ?? 0) + 1;
+                return;
+            }
+            return send.call(this, data);
+        };
+    });
+    const query = new URLSearchParams({ name: "kieran", post_login_redirect_uri: "/" });
+    await kieran.goto(`${stack.webURL}/.auth/login/github?${query}`);
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    await Promise.all([kieran.waitForNavigation(), kieran.click("#create button")]);
+    await waitForStatus(kieran, "You have control");
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    assert.ok(await kieran.evaluate(() => (window as any).droppedResizes > 0), "no resize was dropped");
+    await until(() => stack.apiLog().includes("resized from"), 10000, () => `never resized:\n${stack.apiLog()}`);
+});
+
 test("sessions are invite-only until the host invites someone or turns on link sharing", async () => {
     const stack = await startStack();
     const { page: kieran, path } = await host(stack, "kieran", undefined, undefined, false);

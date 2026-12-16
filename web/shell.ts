@@ -147,6 +147,7 @@ const imports = {
             terminal.innerHTML = readString(pointer, length);
             // The HTML has the whole history, which the page scrolls.
             gridSize = { cols, rows, scrollbackRows, above: scrollbackRows, shown: scrollbackRows + rows };
+            checkSize(cols, rows);
             fitToWindow();
             const cell = cellSize();
             cursor.style.top = `${cursorRow * cell.height}px`;
@@ -171,6 +172,7 @@ const imports = {
             // Only the viewport is drawn, `scrolledUp` rows above the bottom: each viewer scrolls with the wheel.
             const { cols, rows } = renderer.size;
             gridSize = { cols, rows, scrollbackRows, above: scrolledUp, shown: rows };
+            checkSize(cols, rows);
             viewportTop = scrollbackRows - scrolledUp;
             restoreSelection();
             fitToWindow();
@@ -632,11 +634,36 @@ function screenContent(): { width: number; height: number } {
 }
 
 // The host's window decides the PTY size. Everyone else scrolls.
-function sendSize() {
-    if (!isHost) return;
+function wantedSize(): { cols: number; rows: number } {
     const cell = cellSize();
     const { width, height } = screenContent();
-    wasm.client_resize(Math.floor(width / cell.width), Math.floor(height / cell.height));
+    return { cols: Math.floor(width / cell.width), rows: Math.floor(height / cell.height) };
+}
+
+// The size last sent, when, and how many times, for checkSize.
+let sizeSent = { cols: 0, rows: 0, at: 0, times: 0 };
+const SIZE_RESENDS = 5;
+const SIZE_RESEND_MS = 1000;
+
+function sendSize() {
+    if (!isHost) return;
+    const { cols, rows } = wantedSize();
+    const again = cols === sizeSent.cols && rows === sizeSent.rows;
+    sizeSent = { cols, rows, at: performance.now(), times: again ? sizeSent.times + 1 : 1 };
+    wasm.client_resize(cols, rows);
+}
+
+// After a draw, and every second, the host's: if the terminal isn't the size their window wants, send it again. The first Resize can
+// go out before the daemon is listening (it's still starting), and then the terminal keeps its starting size until the
+// window changes. A second apart, and only a few times for one size, since the daemon ignores sizes it doesn't take
+// (too small or too big).
+function checkSize(cols: number, rows: number) {
+    if (!isHost) return;
+    const wanted = wantedSize();
+    if (wanted.cols === cols && wanted.rows === rows) return;
+    const same = wanted.cols === sizeSent.cols && wanted.rows === sizeSent.rows;
+    if (same && (sizeSent.times >= SIZE_RESENDS || performance.now() - sizeSent.at < SIZE_RESEND_MS)) return;
+    sendSize();
 }
 
 // --- keyboard ---
@@ -1705,6 +1732,8 @@ async function joinSession(id: string) {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(sendSize, 100);
     }).observe(screen);
+    // And a check of the terminal's size every second, since a quiet terminal doesn't draw (see checkSize).
+    if (isHost) setInterval(() => { if (started) checkSize(gridSize.cols, gridSize.rows); }, SIZE_RESEND_MS);
     // Zooming the page, or moving the window to a screen with another pixel ratio, changes the cell size.
     window.addEventListener("resize", () => {
         if (!renderer?.measure()) return;
