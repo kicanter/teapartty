@@ -179,6 +179,13 @@ Reject :: struct {
 
 // Largest file an Upload carries, so its message (base64 in JSON) stays under Web PubSub's 1 MB limit.
 UPLOAD_MAX_BYTES :: 512 * 1024
+// What a session takes in uploads, all told, so a host (or a page that ignores its own limits) can't fill the
+// sandbox's disk or flood Web PubSub.
+UPLOAD_SESSION_MAX_FILES :: 1000
+UPLOAD_SESSION_MAX_BYTES :: 50 * 1024 * 1024
+// Uploads a second, on average, with bursts of up to UPLOAD_BURST.
+UPLOAD_RATE :: 20
+UPLOAD_BURST :: 40
 
 // Host-only: a file to put in the session (seeded files), at `path` relative to the directory the shell started in.
 // Parent directories are created. It's written as the shell's user, so it can't go anywhere the shell couldn't write.

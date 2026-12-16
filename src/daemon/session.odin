@@ -39,6 +39,30 @@ Session :: struct {
     rows:       u16,
     rejects:    Reject_Run,
     user:       Shell_User, // who the shell (and uploaded files) run as
+    uploads:    Upload_Quota,
+}
+
+// What the session has taken in uploads so far, and a token bucket for their rate.
+Upload_Quota :: struct {
+    files:    int,
+    bytes:    int,
+    tokens:   f64,
+    refilled: time.Tick, // when `tokens` was last topped up, zero before the first upload
+}
+
+// Takes one upload's token, false if uploads are coming faster than UPLOAD_RATE (after a burst of UPLOAD_BURST).
+take_upload_token :: proc(quota: ^Upload_Quota) -> bool {
+    now := time.tick_now()
+    if quota.refilled == {} {
+        quota.tokens = lib.UPLOAD_BURST
+    } else {
+        elapsed := time.duration_seconds(time.tick_diff(quota.refilled, now))
+        quota.tokens = min(quota.tokens + elapsed * lib.UPLOAD_RATE, lib.UPLOAD_BURST)
+    }
+    quota.refilled = now
+    if quota.tokens < 1 {return false}
+    quota.tokens -= 1
+    return true
 }
 
 // Consecutive rejected inputs from one user for one reason, logged as one line instead of one per keystroke.
@@ -372,16 +396,26 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         upload, upload_ok := decode_data(lib.Upload, raw, context.temp_allocator)
         if !upload_ok {return .None}
         problem := ""
+        quota := &session.uploads
         if sender != session.host {
             problem = "only the host can upload files"
+        } else if !take_upload_token(quota) {
+            problem = "too many uploads at once (at most 20 a second)"
+        } else if quota.files >= lib.UPLOAD_SESSION_MAX_FILES {
+            problem = "the session already has 1000 uploaded files, the most it takes"
         } else if !valid_upload_path(upload.path) {
             problem = "not a path inside the session's directory"
         } else if bytes, err := base64.decode(upload.base64, allocator = context.temp_allocator); err != nil {
             problem = "not base64"
         } else if len(bytes) > lib.UPLOAD_MAX_BYTES {
             problem = "too big (at most 512 KB)"
+        } else if quota.bytes + len(bytes) > lib.UPLOAD_SESSION_MAX_BYTES {
+            problem = "the session's uploads would pass 50 MB, the most it takes"
         } else if !write_upload(upload.path, bytes, session.user) {
             problem = "couldn't write it (is that path a directory, a symlink, or not writable?)"
+        } else {
+            quota.files += 1
+            quota.bytes += len(bytes)
         }
         log.infof("upload of %q from %s: %s", upload.path, sender, problem if problem != "" else "saved")
         return publish(session, lib.Upload_Result{user_id = sender, path = upload.path, error = problem})
