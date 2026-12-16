@@ -17,7 +17,7 @@ const WEB_SERVER = `${ROOT}web/serve.ts`;
 
 // Message types, from src/libteapartty/lib.odin.
 export const Type = {
-    Input: 1, Resize: 2, Control_Request: 3, Snapshot_Request: 4, Hello: 5, User_Left: 6, Upload: 7,
+    Input: 1, Resize: 2, Control_Request: 3, Snapshot_Request: 4, User_Left: 6, Upload: 7,
     Output: 100, Snapshot: 101, Control_State: 102, Presence: 103, Reject: 104, Upload_Result: 105,
 } as const;
 

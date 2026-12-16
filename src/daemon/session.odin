@@ -419,9 +419,6 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         }
         log.infof("upload of %q from %s: %s", upload.path, sender, problem if problem != "" else "saved")
         return publish(session, lib.Upload_Result{user_id = sender, path = upload.path, error = problem})
-    case .Hello:
-        // TODO: Names and colors come with presence, which isn't implemented yet.
-        log.debugf("ignoring a hello from %s", who)
     case .Invalid:
         log.debugf("ignoring a message with no type from %s", who)
     }

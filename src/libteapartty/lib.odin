@@ -29,7 +29,7 @@ In_Message_Type :: enum u8 {
     Resize           = 2,
     Control_Request  = 3,
     Snapshot_Request = 4,
-    Hello            = 5,
+    // 5 was Hello (a name and color), retired: presence comes from the control plane. Don't reuse it.
     User_Left        = 6,
     Upload           = 7,
 }
@@ -92,13 +92,6 @@ Control_Request :: struct {
 // Any user: request the current screen (on join, or after missing output).
 Snapshot_Request :: struct {
     using _: In_Header,
-}
-
-// How a user wants to be shown.
-Hello :: struct {
-    using _: In_Header,
-    name:    string,
-    color:   string,
 }
 
 // Sent by Azure Functions when a user's connection closes.
@@ -227,8 +220,6 @@ in_message_type :: proc($T: typeid) -> In_Message_Type {
         return .Control_Request
     } else when T == Snapshot_Request {
         return .Snapshot_Request
-    } else when T == Hello {
-        return .Hello
     } else when T == User_Left {
         return .User_Left
     } else when T == Upload {

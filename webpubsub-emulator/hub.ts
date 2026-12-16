@@ -26,7 +26,7 @@ const EVENT_HANDLER_URL = process.env.EVENT_HANDLER_URL;
 
 // Message type numbers from src/libteapartty/lib.odin
 const MESSAGE_TYPE_NAMES: Record<number, string> = {
-    1: "input", 2: "resize", 3: "control_request", 4: "snapshot_request", 5: "hello", 6: "user_left", 7: "upload",
+    1: "input", 2: "resize", 3: "control_request", 4: "snapshot_request", 6: "user_left", 7: "upload",
     100: "output", 101: "snapshot", 102: "control_state", 103: "presence", 104: "reject", 105: "upload_result",
 };
 const CONTROL_OPS: Record<number, string> = { 1: "give", 2: "reclaim" };
@@ -105,7 +105,6 @@ function describe(data: any): string {
     case "user_left": return `${name} ${data.userId}`;
     case "upload": return `${name} ${data.path} ${size(bytes(data.base64))}`;
     case "upload_result": return `${name} ${data.path} for ${data.userId}: ${data.error || "saved"}`;
-    case "hello": return `${name} ${data.name ?? ""} ${data.color ?? ""}`.trimEnd();
     default: return name;
     }
 }
