@@ -33,13 +33,15 @@ PubSub for output, snapshots, and control.
 - Everyone's mouse pointer shows over the terminal in their color, with their name. The text cursor is the
   controller's color.
 - The host's window sets the terminal's size. A guest with a narrower window sees it zoomed out to fit.
-- The terminal is drawn with WebGL2, with an invisible copy of the text over it so selecting, copying, and screen
-  readers still work. The wheel scrolls through your own view of the history, and typing comes back to the bottom.
+- The terminal is drawn with WebGL2, redrawing only the rows that changed, with an invisible copy of the text over it
+  so selecting, copying, and screen readers still work. Box drawing, block, and Powerline characters are drawn to fill
+  their cells, and underlines can be single, double, curly, dotted, or dashed. The wheel scrolls through your own view of the history, and typing comes back to the bottom.
   Without WebGL2, or with `?renderer=html` on the session's link, the page shows libghostty's HTML instead.
 - Keys follow the program's modes (application cursor keys, keypad mode, the Kitty keyboard protocol), through
   libghostty's key encoder.
-- The host can upload files or whole folders (the Upload button, or drop them on the terminal) into the shell's
-  starting directory. Folders like `.git`, `node_modules`, and `build` are skipped, one upload takes up to 200 files
+- The host can start a session with files (picked or dropped in the lobby, uploaded once the shell is up) and upload
+  files or whole folders during it (the Upload button, or drop them on the terminal) into the shell's starting
+  directory. Folders like `.git`, `node_modules`, and `build` are skipped, one upload takes up to 200 files
   and 20 MB (512 KiB a file, sent 10 a second, after asking), and the daemon holds a session to 20 uploads a second
   and 1000 files and 50 MB in all.
 - A dropped connection reconnects and catches up on what it missed.
