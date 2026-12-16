@@ -22,6 +22,9 @@ provider "azurerm" {
   subscription_id = var.subscription_id
   # Storage and Cosmos DB have key-based access turned off, so the provider uses Entra ID for them too.
   storage_use_azuread = true
+  # Besides the provider's default set: the Function App joins the virtual network through Microsoft.App, which a new
+  # subscription doesn't have registered (creating the Function App then fails until it is).
+  resource_providers_to_register = ["Microsoft.App"]
 }
 
 provider "azapi" {
