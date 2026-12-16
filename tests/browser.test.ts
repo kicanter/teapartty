@@ -201,7 +201,10 @@ test("only the host can end a session, and nobody can join it afterwards", async
 
     await kieran.bringToFront();
     await kieran.click("#end");
-    await kieran.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("ended"));
+    await kieran.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("You ended"));
+    // Harry hears at once, not on his page's next check.
+    await harry.bringToFront();
+    await harry.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("The host ended the session"), { timeout: 3000 });
     const late = await signIn(stack, "late", path);
     await late.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("has ended"));
 });

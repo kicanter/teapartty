@@ -50,6 +50,14 @@ function providerBadge(provider: string): HTMLElement {
 // From libteapartty
 const Control_Op = { Give: 1, Reclaim: 2 } as const;
 const CONTROL_REASONS: Record<number, string> = { 1: "", 2: "given", 3: "reclaimed", 4: "controller left" };
+// Session_End_Reason, as the page says it.
+const SESSION_END_REASONS: Record<number, string> = {
+    1: "The host ended the session.",
+    2: "The session ended: its shell exited.",
+    3: "The session ended: it reached the 4 hour limit.",
+    4: "The session ended: the host was away too long.",
+    5: "The session couldn't start. Try a new one.",
+};
 const REJECT_REASONS: Record<number, string> = {
     1: "you don't have control",
     2: "control changed before your input arrived",
@@ -1328,6 +1336,12 @@ function connect(connectionUrl: string) {
         // delivers its sends to a group as messages from the group, the emulator as messages from the server.
         if (frame.type === "message" && (frame.from === "server" || frame.group === OUT) && frame.data?.type === 103) {
             applyPresence(frame.data);
+            return;
+        }
+        // The control plane says the session is over, as soon as it is (before its sandbox stops).
+        if (frame.type === "message" && (frame.from === "server" || frame.group === OUT) && frame.data?.type === 106) {
+            if (!ended) finish(isHost && frame.data.reason === 1 ? "You ended the session."
+                : SESSION_END_REASONS[frame.data.reason] ?? "This session has ended.");
             return;
         }
         if (frame.type === "message" && frame.from === "group" && frame.group === OUT) {
