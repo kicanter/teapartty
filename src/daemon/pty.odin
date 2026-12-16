@@ -102,10 +102,11 @@ pty_resize :: proc(pty: Pty, cols, rows: u16) {
     linux.ioctl(pty.master, TIOCSWINSZ, uintptr(&winsize))
 }
 
-// Waits for the child and returns its exit status (128+signal if it was killed).
-pty_wait :: proc(pty: Pty) -> int {
-    status: u32
-    linux.waitpid(pty.pid, &status, {}, nil)
+// Waits for the child and returns its exit status (128+signal if it was killed). `reaped` is its status if something
+// already waited for it (the daemon reaps its children, see process.odin).
+pty_wait :: proc(pty: Pty, reaped: Maybe(u32) = nil) -> int {
+    status, already := reaped.?
+    if !already {linux.waitpid(pty.pid, &status, {}, nil)}
     if linux.WIFEXITED(status) {return int(linux.WEXITSTATUS(status))}
     if linux.WIFSIGNALED(status) {return 128 + int(linux.WTERMSIG(status))}
     return -1

@@ -79,10 +79,15 @@ Reject_Run :: struct {
 //   HOST_USER_ID   the user who owns the session
 //   SESSION_SHELL  optional: the shell to run, a path or a name on PATH (default zsh)
 //   SESSION_UID, SESSION_GID  optional: the user and group the shell runs as (the daemon must then run as root)
+//   SESSION_DIR    optional: where the shell starts (created if missing), instead of the daemon's working directory
+//   TEAPARTTY_CA_BUNDLE  optional: CA certificates for Web PubSub's TLS, for images that have none of their own
 run_session :: proc() -> Result {
     url := os.get_env("WEBPUBSUB_URL", context.allocator)
     session_id := os.get_env("SESSION_ID", context.allocator)
     host_user_id := os.get_env("HOST_USER_ID", context.allocator)
+    // The token is read, so out of the shell's reach from here on (see process.odin).
+    protect_secrets()
+    become_subreaper()
     if url == "" || session_id == "" || host_user_id == "" {
         log.error("WEBPUBSUB_URL, SESSION_ID, and HOST_USER_ID must all be set")
         return .Usage
@@ -90,7 +95,7 @@ run_session :: proc() -> Result {
     // Checked before connecting, so a bad SESSION_SHELL fails like the rest of the config.
     argv, shell_ok := shell_argv(context.allocator)
     user, user_ok := shell_user()
-    if !shell_ok || !user_ok {return .Usage}
+    if !shell_ok || !user_ok || !enter_session_dir(user) {return .Usage}
     in_group := fmt.aprintf("s:%s:in", session_id)
     out_group := fmt.aprintf("s:%s:out", session_id)
 
@@ -148,10 +153,12 @@ run_session :: proc() -> Result {
 
     buf: [READ_BUFFER_SIZE]u8
     result := Result.Success
+    shell_status: Maybe(u32) // set if the reaper got the shell's exit before pty_wait could
     loop: for {
         // Poll on the pty master fd and the web pubsub fd to listen for events. With output pending, wake up in time to
         // publish it.
-        timeout: i32 = -1
+        // At least once in a while, to reap processes the shell left behind.
+        timeout: i32 = 2000
         if len(session.pending) > 0 {
             remaining := OUTPUT_BATCH_TIME - time.tick_since(session.pending_at)
             timeout = max(0, i32(time.duration_milliseconds(remaining)))
@@ -161,6 +168,7 @@ run_session :: proc() -> Result {
             if err == .EINTR {continue}
             break
         }
+        reap_children(pty.pid, &shell_status)
 
         // Shell output so update our screen and publish it.
         if fds[0].revents != {} {
@@ -206,7 +214,7 @@ run_session :: proc() -> Result {
 
     // Hang up the shell if it's still running, then wait for it.
     linux.close(pty.master)
-    status := pty_wait(pty)
+    status := pty_wait(pty, shell_status)
     log.infof("shell exited with status %d", status)
     return result
 }

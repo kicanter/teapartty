@@ -5,6 +5,7 @@ package daemon
 import "core:c"
 import "core:encoding/json"
 import "core:log"
+import "core:os"
 import "core:strings"
 import "core:sys/linux"
 import "vendor:curl"
@@ -66,6 +67,10 @@ webpubsub_connect :: proc(url: string) -> (ws: Web_PubSub, err: Web_PubSub_Error
     curl.easy_setopt(ws.handle, .URL, strings.clone_to_cstring(url, context.temp_allocator))
     // 2 = connect and do the WebSocket upgrade, then hand the connection to ws_send/ws_recv.
     curl.easy_setopt(ws.handle, .CONNECT_ONLY, c.long(2))
+    // An image without CA certificates of its own (bring your own) gets ours with the daemon.
+    if bundle := os.get_env("TEAPARTTY_CA_BUNDLE", context.temp_allocator); bundle != "" {
+        curl.easy_setopt(ws.handle, .CAINFO, strings.clone_to_cstring(bundle, context.temp_allocator))
+    }
     ws.headers = curl.slist_append(nil, "Sec-WebSocket-Protocol: " + SUBPROTOCOL)
     curl.easy_setopt(ws.handle, .HTTPHEADER, ws.headers)
 

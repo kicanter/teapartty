@@ -1,3 +1,5 @@
 build/
 infra/plan.tfplan
 node_modules
+# What `go build` in api/ leaves behind.
+/api/api

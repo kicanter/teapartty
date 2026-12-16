@@ -44,3 +44,8 @@ output "custom_domain_validation_token" {
   value       = one(azurerm_static_web_app_custom_domain.main[*].validation_token)
   sensitive   = true
 }
+
+output "session_image" {
+  description = "The base session image's repository and tag in the registry (for sandbox/publish.sh)."
+  value       = var.session_image
+}

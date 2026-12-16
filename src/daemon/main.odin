@@ -140,17 +140,29 @@ new_terminal :: proc(cols, rows: u16, pty: Pty) -> (term: ghostty.Terminal, res:
     return term, .Success
 }
 
-DEFAULT_SHELL :: "zsh"
+// Without SESSION_SHELL, the first of these the image has (any image has sh).
+DEFAULT_SHELLS :: []string{"zsh", "bash", "sh"}
 
-// The shell to run on the PTY: SESSION_SHELL (a path, or a name looked up on PATH), zsh by default. It starts as a
-// login shell. Nil-terminated for execve, which doesn't search PATH itself.
+// The shell to run on the PTY: SESSION_SHELL (a path, or a name looked up on PATH), or the first default shell found.
+// It starts as a login shell. Nil-terminated for execve, which doesn't search PATH itself.
 shell_argv :: proc(allocator := context.allocator) -> (argv: []cstring, ok: bool) {
     shell := os.get_env("SESSION_SHELL", allocator)
-    if shell == "" {shell = DEFAULT_SHELL}
-    path, found := find_executable(shell, allocator)
-    if !found {
-        log.errorf("SESSION_SHELL: %q isn't an executable path or a program on PATH", shell)
-        return nil, false
+    path: string
+    found: bool
+    if shell != "" {
+        path, found = find_executable(shell, allocator)
+        if !found {
+            log.errorf("SESSION_SHELL: %q isn't an executable path or a program on PATH", shell)
+            return nil, false
+        }
+    } else {
+        for candidate in DEFAULT_SHELLS {
+            if path, found = find_executable(candidate, allocator); found {break}
+        }
+        if !found {
+            log.errorf("no shell found (tried %v on PATH)", DEFAULT_SHELLS)
+            return nil, false
+        }
     }
     argv = make([]cstring, 3, allocator)
     argv[0] = strings.clone_to_cstring(path, allocator)
@@ -184,6 +196,8 @@ DAEMON_ENV :: []string {
     "SESSION_SHELL",
     "SESSION_UID",
     "SESSION_GID",
+    "SESSION_DIR",
+    "TEAPARTTY_CA_BUNDLE",
 }
 
 // For the shell's prompt (see sandbox/zshrc): TEAPARTTY_USER, the host's name (HOST_NAME), and TEAPARTTY_SESSION, the
