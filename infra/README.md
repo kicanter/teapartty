@@ -22,9 +22,10 @@ terraform apply plan.tfplan
 ```
 
 After the first apply, from the repo's root:
-1. Build and push the session image: `sandbox/build.sh`, then
-   `sandbox/push.sh "" teapartty-session:dev teapartty-session:v1` (the registry and subscription come from Terraform).
-2. Build the control plane and page (`devcontainer/run.sh make release site api-package`), then deploy them with
+1. Publish the session image: `BUILD_HOST=<a Linux host with Docker> sandbox/publish.sh` (it builds the daemon there,
+   then the image in Azure with ACR Tasks, as `teapartty-session:v1`. The registry and subscription come from
+   Terraform).
+2. Build the control plane and page (`make release site api-package PKG=client`, which works on macOS too), then deploy them with
    `scripts/deploy.sh`.
 3. For the custom domain, set `custom_domain`, apply, then add the TXT record from
    `terraform output -raw custom_domain_validation_token` and an ALIAS to `terraform output -raw static_web_app_hostname`.
@@ -45,7 +46,7 @@ From the repo's root, after the tests pass and `devcontainer/run.sh make release
    script until they reload. To try a change first, deploy to a preview environment instead (`--env staging` in
    `scripts/deploy.sh` instead of `--env production`) and test its URL.
 3. Session image, only if the daemon or the image changed: `sandbox/build.sh`, push it under a new tag
-   (`sandbox/push.sh "" teapartty-session:dev teapartty-session:v2`), set `session_image` in `terraform.tfvars`,
+   (`BUILD_HOST=... sandbox/publish.sh v2`), set `session_image` in `terraform.tfvars`,
    then plan and apply. Only new sessions use it. A new tag per release keeps the old one for rolling back.
 
 Deploy the control plane before a page that needs its new endpoints. Keep the daemon and client compatible both ways,

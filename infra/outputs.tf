@@ -12,7 +12,7 @@ output "sessions_resource_group" {
 }
 
 output "registry" {
-  description = "For sandbox/push.sh."
+  description = "For sandbox/publish.sh."
   value       = azurerm_container_registry.main.name
 }
 

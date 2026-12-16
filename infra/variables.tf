@@ -34,7 +34,7 @@ variable "web_pubsub_sku" {
 }
 
 variable "session_image" {
-  description = "The session image's repository and tag in the registry (see sandbox/push.sh)."
+  description = "The session image's repository and tag in the registry (see sandbox/publish.sh)."
   type        = string
   default     = "teapartty-session:v1"
 }

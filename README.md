@@ -94,5 +94,5 @@ container). Go then fetches modules from their source and still checks them agai
 
 ## Deploying
 
-`infra/README.md` has the steps: Terraform creates the Azure resources, then `sandbox/build.sh` and `sandbox/push.sh`
-publish the session image, and `scripts/deploy.sh` deploys the control plane and the page.
+`infra/README.md` has the steps: Terraform creates the Azure resources, then `sandbox/publish.sh` publishes the
+session image, and `scripts/deploy.sh` deploys the control plane and the page.
