@@ -10,18 +10,30 @@ PubSub for output, snapshots, and control.
   from snapshots and output. Each frame it packs the visible cells from libghostty's render state for the page to
   draw, and it encodes key presses with libghostty's key encoder.
 - `src/libteapartty` is the protocol shared by both (and other common code).
-- `api/` is the control plane in Go, run by Azure Functions: sessions (create, join, end), Web PubSub's connection
-  events, and cleanup.
+- `api/` is the control plane in Go, run by Azure Functions: sessions (create, join, end, prepared ahead of time),
+  Web PubSub's connection events, importing images of a host's own, the budget pause, and cleanup.
 - `web/` is the web page around the client (`shell.ts` owns sign-in, the API calls, the WebSocket, and the DOM,
   `renderer.ts` draws the terminal with WebGL2) and a local stand-in for Static Web Apps.
 - `webpubsub-emulator/` is a local emulator for Azure Web PubSub.
-- `sandbox/` is the session image, `infra/` the Terraform for Azure.
+- `sandbox/` is the session image and its language variants (`sandbox/toolchains/`), `infra/` the Terraform for
+  Azure.
+- `demo/` has files to start a demo session with (see `demo/README.md`).
 - `tests/` has end-to-end tests: the daemon over the emulator, `--local` mode, and the page in Chromium against the
   whole local stack.
 
 ## Features
 
-- Sign in with Microsoft or GitHub and create a session. Its link is the way in, and the session is invite-only until
+- Sign in with Microsoft or GitHub and create a session. The lobby lists your open sessions, hosted or joined, to go
+  back to. It starts a session in the background as soon as it opens (with the image you picked last), so "New
+  session" usually opens one that's already running.
+- Pick the session's image: base (the shell and common tools), a language image (Python, Node.js and TypeScript, Bun
+  and TypeScript, Go, Rust, Java, C++, C, Odin, Zig, Swift, OCaml: each an official release, and only the toolchain),
+  or any public Linux x86-64 image of your own, like `python:3.13` or `ghcr.io/owner/image:tag`. Your own image is
+  copied into our registry first (a minute or two the first time), and the shell starts in `/workspace` as the
+  image's user.
+- The shell's user has sudo, so a session can install whatever else it needs. The daemon's Web PubSub token stays out
+  of reach anyway, even as root.
+- Its link is the way in, and the session is invite-only until
   the host shares it: the Share panel invites people by name (picking which sign-in they use) or turns on link
   sharing, so anyone signed in who has the link can join. Someone who isn't let in is told which name to give the
   host.
@@ -29,8 +41,11 @@ PubSub for output, snapshots, and control.
   to the host when the controller leaves. Members raise a hand to ask for it, and giving them control lowers it.
 - The member list shows who's online and whose hand is up, live. The host can remove a member, which disconnects
   them and keeps them out.
-- If the host leaves, everyone sees a banner and the session ends after 10 minutes unless the host comes back.
-- Everyone's mouse pointer shows over the terminal in their color, with their name. The text cursor is the
+- If the host leaves, everyone sees a banner and the session ends after 10 minutes unless the host comes back. When a
+  session ends, for whatever reason (the host ended it, the shell exited, it ran 4 hours, the host stayed away),
+  everyone's page says so at once.
+- Everyone's mouse pointer shows over the terminal in their color, with their name, replaying the path it took so it
+  moves smoothly between updates. Your own avatar comes first, apart from the others. The text cursor is the
   controller's color.
 - The host's window sets the terminal's size. A guest with a narrower window sees it zoomed out to fit.
 - The terminal is drawn with WebGL2, redrawing only the rows that changed, with an invisible copy of the text over it
@@ -44,8 +59,13 @@ PubSub for output, snapshots, and control.
   directory. Folders like `.git`, `node_modules`, and `build` are skipped, one upload takes up to 200 files
   and 20 MB (512 KiB a file, sent 10 a second, after asking), and the daemon holds a session to 20 uploads a second
   and 1000 files and 50 MB in all.
+- The host can download a file or a folder (as a `.tar.gz`) out of the session with the Download button, up to 10 MB.
+  The daemon reads it as the shell's user, so it can't hand out anything the shell couldn't read.
 - A dropped connection reconnects and catches up on what it missed.
-- The session image comes with zsh, curl, fzf, git, htop, jq, less, nano, ripgrep, and vim.
+- The session image comes with zsh, curl, fzf, git, htop, jq, less, nano, ripgrep, vim, and sudo. The prompt is
+  `name@teapartty-<session> dir %`, with the host's name.
+- If the month's Azure budget runs out, teapartty pauses: open sessions end, new ones can't start, and the lobby says
+  why. An admin (a Static Web Apps role) resumes it from the lobby.
 
 See `DEPENDENCIES.md` for what to install. The dev container has all needed dependencies. You may also run
 `dependencies.sh` (Linux-only) to install required deps for building.
@@ -58,6 +78,18 @@ make dev web                   # daemon, client, api, and page into build/
 (cd api && go test ./...)      # the control plane's unit tests
 (cd tests && npm ci && npm test)   # the tests run bash (always installed), TEST_SHELL=zsh to use zsh
 ```
+
+The image tests need Docker, so they run on the host rather than in the dev container (Node.js 24 or newer):
+
+```sh
+sandbox/build.sh                                          # the base image, as teapartty-session:dev
+(cd tests && SESSION_IMAGE=teapartty-session:dev node --test image.test.ts)   # sudo, the token, images of your own
+for language in python node go; do TOOLCHAIN=$language sandbox/build.sh teapartty-session:$language; done
+(cd tests && TOOLCHAIN_IMAGES=teapartty-session TOOLCHAINS="python node go" node --test toolchains.test.ts)
+```
+
+libghostty-vt builds for x86-64-v2 (`scripts/build-libghostty.sh`), not the build machine's CPU, so a daemon built on a
+machine with AVX-512 still runs on Azure's hosts.
 
 ## Local demo
 
@@ -95,4 +127,4 @@ container). Go then fetches modules from their source and still checks them agai
 ## Deploying
 
 `infra/README.md` has the steps: Terraform creates the Azure resources, then `sandbox/publish.sh` publishes the
-session image, and `scripts/deploy.sh` deploys the control plane and the page.
+session images, and `scripts/deploy.sh` deploys the control plane and the page.

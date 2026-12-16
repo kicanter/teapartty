@@ -6,7 +6,17 @@ runtime in `rg-teapartty-sessions`.
 
 Cosmos DB and the Function App's storage have keys and public access off and are only reachable through private
 endpoints. Web PubSub is public but takes signed tokens only. The Function App's identity can only manage container
-groups in the sessions resource group.
+groups in the sessions resource group, and import public images into the registry (for images of a host's own, under
+`byo/`), not read or delete what's there.
+
+Two app registrations exist only to be token audiences, since Entra ID won't issue a token addressed to a managed
+identity:
+- `teapartty-events`: Web PubSub's event handler calls the Function App with a token for it.
+- `teapartty-budget`: at 100% of the budget, the action group's secure webhook calls `/api/v1/budget/alert` with a
+  token for it (carrying its `ActionGroupsSecureWebhook` role), and the API pauses teapartty. Open sessions end and new
+  ones are refused until an admin resumes it from the lobby. Admin is a Static Web Apps role: invite yourself with the
+  `admin` role in the portal (Static Web App, Role management) or with
+  `az staticwebapp users invite --roles admin ...`.
 
 ## Usage
 
@@ -22,9 +32,10 @@ terraform apply plan.tfplan
 ```
 
 After the first apply, from the repo's root:
-1. Publish the session image: `BUILD_HOST=<a Linux host with Docker> sandbox/publish.sh` (it builds the daemon there,
-   then the image in Azure with ACR Tasks, as `teapartty-session:v1`. The registry and subscription come from
-   Terraform).
+1. Publish the session images: `BUILD_HOST=<a Linux host with Docker> sandbox/publish.sh --all` (it builds the daemon
+   there, then the images in Azure with ACR Tasks, several at once: base as `session_image` says,
+   `teapartty-session:v1`, and the language images as `teapartty-session:<language>`. The registry and subscription
+   come from Terraform). Name images instead of `--all` to build only those (`sandbox/publish.sh base python`).
 2. Build the control plane and page (`make release site api-package PKG=client`, which works on macOS too), then deploy them with
    `scripts/deploy.sh`.
 3. For the custom domain, set `custom_domain`, apply, then add the TXT record from
@@ -45,9 +56,10 @@ From the repo's root, after the tests pass and `devcontainer/run.sh make release
 2. Page: `scripts/deploy.sh site`. Static Web Apps switches to the new files all at once. Open pages keep the old
    script until they reload. To try a change first, deploy to a preview environment instead (`--env staging` in
    `scripts/deploy.sh` instead of `--env production`) and test its URL.
-3. Session image, only if the daemon or the image changed: `sandbox/build.sh`, push it under a new tag
-   (`BUILD_HOST=... sandbox/publish.sh v2`), set `session_image` in `terraform.tfvars`,
-   then plan and apply. Only new sessions use it. A new tag per release keeps the old one for rolling back.
+3. Session images, only if the daemon or an image changed: `BUILD_HOST=... sandbox/publish.sh base` (or the language
+   images that changed, or `--all` for a new daemon, since every image carries it). Only new sessions use them. To keep
+   the old base for rolling back, set a new `session_image` tag in `terraform.tfvars` and apply first, then publish.
+   Language images are tagged by name, so publishing replaces them.
 
 Deploy the control plane before a page that needs its new endpoints. Keep the daemon and client compatible both ways,
 since a session that's already running can pair an old daemon with a new page. To roll back, deploy the previous
@@ -78,4 +90,11 @@ hostname and domain validation token (add the DNS records again), and the regist
 
 Roughly $1.25/day with Web PubSub on Free tier, $3/day on Standard tier. Most of it is the Static Web App (Standard),
 the three private endpoints, and the registry. Cosmos DB and Functions cost almost nothing idle. Budget alerts email at
-50, 80, and 100% of `budget_amount`.
+50, 80, and 100% of `budget_amount`, and 100% also pauses teapartty (above). Budgets are checked a few times a day, so
+spending can pass the amount a little before the pause.
+
+The registry is Basic (10 GB included). The language images are about 12 GB unpacked (Swift alone is 4.4 GB), less
+as stored, plus images of hosts' own, so expect a few cents a month over. Images under `byo/` aren't cleaned up
+automatically, so delete old ones now and then (`az acr repository list -n <registry>`, then
+`az acr repository delete`). The lobby starts a session ahead of time while it's open (ended after 5 minutes
+unclaimed), so each lobby visit costs a few minutes of a container.

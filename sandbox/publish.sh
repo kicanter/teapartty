@@ -7,7 +7,7 @@
 #   sandbox/publish.sh [image...]   the images to build (default base), or --all for every one
 #
 # Images are base and the language images (sandbox/toolchains/install.sh). base is tagged as infra's session_image
-# says (teapartty-session:v1); the others are tagged with their names (teapartty-session:python). Several build at
+# says (teapartty-session:v1), and the others are tagged with their names (teapartty-session:python). Several build at
 # once.
 #
 # It needs a release build of teaparttyd for Linux x86-64 at build/teaparttyd, which only builds on Linux:
