@@ -352,8 +352,13 @@ test("everyone sees each other's pointers in their colors, and a narrow guest's 
     await kieran.evaluate(() => {
         const send = WebSocket.prototype.send;
         (window as any).pointerSends = 0;
+        (window as any).pointerLargest = 0;
         WebSocket.prototype.send = function (data) {
-            if (typeof data === "string" && data.includes(":pointers") && data.includes('"x"')) (window as any).pointerSends++;
+            if (typeof data === "string" && data.includes(":pointers") && data.includes('"x"')) {
+                (window as any).pointerSends++;
+                (window as any).pointerLargest = Math.max((window as any).pointerLargest, data.length);
+                (window as any).pointerLast = JSON.parse(data).data;
+            }
             return send.call(this, data);
         };
     });
@@ -378,6 +383,22 @@ test("everyone sees each other's pointers in their colors, and a narrow guest's 
     const seconds = (Date.now() - sweepStart) / 1000;
     const sweep = (await kieran.evaluate(() => (window as any).pointerSends)) - wiggles;
     assert.ok(sweep >= 2 && sweep <= Math.ceil(seconds * 4) + 1, `${sweep} sends for a ${seconds.toFixed(1)} s sweep`);
+    // Each carries its path, and still fits in one billed message (2 KB).
+    const largest = await kieran.evaluate(() => (window as any).pointerLargest);
+    assert.ok(largest < 2048, `a pointer message of ${largest} bytes`);
+    // Harry's view of the pointer comes to rest exactly where Kieran's stopped (the last position sent).
+    const stopped = await kieran.evaluate(() => (window as any).pointerLast as { x: number; y: number });
+    await harry.bringToFront();
+    await harry.waitForFunction((want: { x: number; y: number }) => {
+        const pointer = document.querySelector(".pointer") as HTMLElement | null;
+        if (!pointer) return false;
+        // The page's cell: the probe's, rounded to whole device pixels (the WebGL renderer's).
+        const probe = document.getElementById("probe")!.getBoundingClientRect();
+        const snap = (size: number) => Math.max(1, Math.round(size * devicePixelRatio)) / devicePixelRatio;
+        const x = parseFloat(pointer.style.left) / snap(probe.width / 10), y = parseFloat(pointer.style.top) / snap(probe.height);
+        return Math.abs(x - want.x) < 0.05 && Math.abs(y - want.y) < 0.05;
+    }, { timeout: 5000 }, stopped);
+    await kieran.bringToFront();
 
     await kieran.mouse.move(rect.x + rect.width + 50, rect.y + rect.height + 200);
     await harry.bringToFront();

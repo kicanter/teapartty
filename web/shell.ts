@@ -284,8 +284,31 @@ function colorOf(userId: string): string {
     return POINTER_COLORS[hash % POINTER_COLORS.length];
 }
 
-type Pointer = { x: number; y: number; element: HTMLElement; seen: number };
+// Pointer messages, from the pointers group: where the pointer is (x, y, in cells), and optionally the path it took
+// since the last message (`path`: x, y, ms after the first point, repeated) and its velocity (vx, vy, cells a second).
+type PointerMessage = { x?: number; y?: number; gone?: boolean; path?: number[]; vx?: number; vy?: number };
+type PathPoint = { x: number; y: number; at: number }; // `at` in performance.now() time
+
+// Each pointer is drawn where it is (x, y), easing toward where it should be: along the path it's replaying, or
+// predicted from its velocity (POINTER_PREDICT).
+type Pointer = {
+    x: number; y: number; // drawn here
+    speedX: number; speedY: number; // the spring's velocity, cells a second
+    path: PathPoint[]; // still to replay
+    target: { x: number; y: number }; // the last position received
+    velocity: { x: number; y: number }; // the last velocity received
+    receivedAt: number;
+    element: HTMLElement;
+    seen: number;
+};
 const pointers = new Map<string, Pointer>(); // by session-scoped user id
+
+// Predict where a pointer is going from its velocity, instead of replaying where it went. Lower lag, but it can
+// overshoot for a moment when someone stops suddenly.
+const POINTER_PREDICT = false;
+const PREDICT_MAX_MS = 300;
+// The spring that eases a drawn pointer toward where it should be (critically damped: no wobble).
+const SPRING_RATE = 28;
 
 function placePointers() {
     const cell = cellSize();
@@ -297,13 +320,18 @@ function placePointers() {
     }
 }
 
-function showPointer(userId: string, position: { x?: number; y?: number; gone?: boolean }) {
+const clampX = (x: number) => Math.max(0, Math.min(x, gridSize.cols));
+const clampY = (y: number) => Math.max(-gridSize.scrollbackRows, Math.min(y, gridSize.rows));
+
+function showPointer(userId: string, message: PointerMessage) {
     let pointer = pointers.get(userId);
-    if (position.gone || typeof position.x !== "number" || typeof position.y !== "number") {
+    if (message.gone || typeof message.x !== "number" || typeof message.y !== "number") {
         pointer?.element.remove();
         pointers.delete(userId);
         return;
     }
+    const now = performance.now();
+    const x = clampX(message.x), y = clampY(message.y);
     if (!pointer) {
         const element = document.createElement("div");
         element.className = "pointer";
@@ -316,13 +344,81 @@ function showPointer(userId: string, position: { x?: number; y?: number; gone?: 
         label.textContent = nameOf(userId);
         element.append(arrow, label);
         document.getElementById("pointers")!.append(element);
-        pointer = { x: 0, y: 0, element, seen: 0 };
+        // A new pointer appears where it is, without gliding in from a corner.
+        pointer = { x, y, speedX: 0, speedY: 0, path: [], target: { x, y }, velocity: { x: 0, y: 0 }, receivedAt: now, element, seen: 0 };
         pointers.set(userId, pointer);
     }
-    pointer.x = Math.max(0, Math.min(position.x, gridSize.cols));
-    pointer.y = Math.max(-gridSize.scrollbackRows, Math.min(position.y, gridSize.rows));
+    // Replay the path over the time it took, starting now (so it trails its owner by about one message interval).
+    const path: PathPoint[] = [];
+    const flat = Array.isArray(message.path) ? message.path : [];
+    for (let i = 0; i + 2 < flat.length && path.length < 32; i += 3) {
+        const [px, py, at] = [flat[i], flat[i + 1], flat[i + 2]];
+        if ([px, py, at].every(value => typeof value === "number" && Number.isFinite(value))) {
+            path.push({ x: clampX(px), y: clampY(py), at: now + Math.max(0, Math.min(at, 1000)) });
+        }
+    }
+    const last = path.at(-1);
+    path.push({ x, y, at: last ? last.at + 30 : now });
+    pointer.path = POINTER_PREDICT ? [] : path;
+    pointer.target = { x, y };
+    const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? Math.max(-200, Math.min(value, 200)) : 0;
+    pointer.velocity = { x: finite(message.vx), y: finite(message.vy) };
+    pointer.receivedAt = now;
     pointer.seen = Date.now();
-    placePointers();
+    animatePointers();
+}
+
+// Where a pointer should be drawn at `now`.
+function pointerGoal(pointer: Pointer, now: number): { x: number; y: number } {
+    if (POINTER_PREDICT) {
+        const ahead = Math.min(now - pointer.receivedAt, PREDICT_MAX_MS) / 1000;
+        return { x: clampX(pointer.target.x + pointer.velocity.x * ahead), y: clampY(pointer.target.y + pointer.velocity.y * ahead) };
+    }
+    const path = pointer.path;
+    while (path.length > 1 && path[1].at <= now) path.shift();
+    if (path.length === 0) return pointer.target;
+    if (path.length === 1 || now <= path[0].at) return path[0];
+    const [from, to] = path;
+    const progress = (now - from.at) / Math.max(1, to.at - from.at);
+    return { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress };
+}
+
+// Moves every pointer a frame's worth along its spring, while any of them is still on its way.
+let pointerFrame: number | undefined;
+let pointerFrameAt = 0;
+
+function animatePointers() {
+    if (pointerFrame !== undefined) return;
+    pointerFrameAt = performance.now();
+    const step = (now: number) => {
+        const elapsed = Math.min((now - pointerFrameAt) / 1000, 0.05);
+        pointerFrameAt = now;
+        let moving = false;
+        for (const pointer of pointers.values()) {
+            const goal = pointerGoal(pointer, now);
+            // A critically damped spring toward the goal, per axis.
+            for (const axis of ["x", "y"] as const) {
+                const speed = axis === "x" ? "speedX" : "speedY";
+                const offset = pointer[axis] - goal[axis];
+                const acceleration = -SPRING_RATE * SPRING_RATE * offset - 2 * SPRING_RATE * pointer[speed];
+                pointer[speed] += acceleration * elapsed;
+                pointer[axis] += pointer[speed] * elapsed;
+            }
+            const settled = Math.abs(pointer.x - goal.x) < 0.01 && Math.abs(pointer.y - goal.y) < 0.01 &&
+                Math.abs(pointer.speedX) < 0.05 && Math.abs(pointer.speedY) < 0.05 && pointer.path.length <= 1 &&
+                (!POINTER_PREDICT || now - pointer.receivedAt > PREDICT_MAX_MS);
+            if (settled) {
+                pointer.x = goal.x;
+                pointer.y = goal.y;
+                pointer.speedX = pointer.speedY = 0;
+            } else {
+                moving = true;
+            }
+        }
+        placePointers();
+        pointerFrame = moving ? requestAnimationFrame(step) : undefined;
+    };
+    pointerFrame = requestAnimationFrame(step);
 }
 
 // Pointers that stopped moving for a while (their owner left without saying so).
@@ -334,14 +430,17 @@ setInterval(() => {
 
 // Pointer moves are the session's busiest traffic (each one goes to everyone else), so they're sent sparingly: only
 // after moving about a cell's distance, at most 4 a second, plus one last exact position once the pointer comes to
-// rest. Positions are never rounded to cells, and receivers glide between them, so motion still looks smooth.
+// rest. Positions are never rounded to cells. Each message carries the path since the last one (sampled about every
+// 30 ms, still well within one billed 2 KB message) and the current velocity, so receivers can replay or predict it.
 const POINTER_INTERVAL_MS = 250;
 const POINTER_SETTLE_MS = 150;
 const POINTER_MIN_CELLS = 1;
+const POINTER_SAMPLE_MS = 30;
 
 let pointerLatest: { x: number; y: number } | null = null; // where this user's pointer is now
 let pointerSent: { x: number; y: number } | null = null; // where the others last heard it was
 let pointerSentAt = 0;
+let pointerSamples: PathPoint[] = []; // since the last message, `at` in performance.now() time
 let pointerIntervalTimer: number | undefined;
 let pointerSettleTimer: number | undefined;
 
@@ -350,21 +449,42 @@ function sendPointer(data: object) {
     socket.send(JSON.stringify({ type: "sendToGroup", group: POINTERS, dataType: "json", noEcho: true, data }));
 }
 
-// Sends the latest position, unless the others already have it.
+const round = (value: number) => Math.round(value * 100) / 100;
+
+// Sends the latest position (with the path to it and its velocity), unless the others already have it.
 function flushPointer() {
     const latest = pointerLatest;
     if (!latest || (pointerSent && latest.x === pointerSent.x && latest.y === pointerSent.y)) return;
-    sendPointer(latest);
+    const samples = pointerSamples.slice(0, -1); // the last sample is `latest` itself
+    const first = samples[0]?.at ?? 0;
+    const path = samples.flatMap(sample => [round(sample.x), round(sample.y), Math.round(sample.at - first)]);
+    // Velocity over the last ~100 ms of samples.
+    const recent = pointerSamples.filter(sample => sample.at >= performance.now() - 100);
+    let vx = 0, vy = 0;
+    if (recent.length >= 2) {
+        const [a, b] = [recent[0], recent.at(-1)!];
+        const seconds = Math.max(0.016, (b.at - a.at) / 1000);
+        vx = round((b.x - a.x) / seconds);
+        vy = round((b.y - a.y) / seconds);
+    }
+    sendPointer({ x: round(latest.x), y: round(latest.y), ...(path.length ? { path } : {}), ...(vx || vy ? { vx, vy } : {}) });
     pointerSent = latest;
     pointerSentAt = Date.now();
+    pointerSamples = pointerSamples.slice(-1);
 }
 
 function pointerMoved(x: number, y: number) {
     pointerLatest = { x, y };
+    const now = performance.now();
+    const previous = pointerSamples.at(-1);
+    if (!previous || now - previous.at >= POINTER_SAMPLE_MS) pointerSamples.push({ x, y, at: now });
+    else pointerSamples[pointerSamples.length - 1] = { x, y, at: previous.at };
+    if (pointerSamples.length > 24) pointerSamples.shift();
     // Once it stops moving, say exactly where it stopped.
     clearTimeout(pointerSettleTimer);
     pointerSettleTimer = setTimeout(flushPointer, POINTER_SETTLE_MS);
     if (pointerSent && Math.hypot(x - pointerSent.x, y - pointerSent.y) < POINTER_MIN_CELLS) return;
+    // The first move after a rest goes out at once, the rest at most every POINTER_INTERVAL_MS.
     const wait = POINTER_INTERVAL_MS - (Date.now() - pointerSentAt);
     if (wait <= 0) flushPointer();
     else pointerIntervalTimer ??= setTimeout(() => {
@@ -380,6 +500,7 @@ function pointerGone() {
     pointerIntervalTimer = undefined;
     if (pointerSent) sendPointer({ gone: true });
     pointerLatest = pointerSent = null;
+    pointerSamples = [];
 }
 
 element("grid").addEventListener("mousemove", event => {

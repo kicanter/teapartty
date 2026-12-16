@@ -849,8 +849,7 @@ button.icon {
 
 .pointer {
     position: absolute;
-    /* As long as the time between updates (see POINTER_INTERVAL_MS), so the pointer glides instead of jumping. */
-    transition: left 0.25s linear, top 0.25s linear;
+    /* Moved every frame by the page (a spring along the received path), so no CSS transition. */
 }
 
 .pointer .arrow {
