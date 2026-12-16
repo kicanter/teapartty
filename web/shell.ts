@@ -895,7 +895,10 @@ function setUpHostControls() {
 
 element("copy-link").addEventListener("click", async () => {
     await navigator.clipboard.writeText(location.href).catch(() => {});
-    showNotice("Link copied. Anyone who signs in with it can watch, and you can give them control.");
+    // Who the link lets in depends on the host's sharing settings, which only the host sees.
+    if (!isHost) showNotice("Link copied. The host decides who can join with it.");
+    else if (access.linkSharing) showNotice("Link copied. Anyone signed in who has it can join.");
+    else showNotice("Link copied. Only people you've invited can join with it (Share to invite them, or to turn on link sharing).");
 });
 
 // --- start ---

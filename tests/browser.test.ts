@@ -451,3 +451,12 @@ test("the HTML renderer's cursor stays on its character after wide ones", async 
         return Math.abs(textLeft - cursorLeft) < 1;
     }, { timeout: 5000 });
 });
+
+test("copying the link says who it lets in, and changes nothing", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran", undefined, undefined, false);
+    await kieran.click("#copy-link");
+    await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("Only people you've invited"));
+    assert.equal(await kieran.$eval("#link-sharing", box => (box as HTMLInputElement).checked), false);
+    assert.equal((await sessionRecord(kieran)).linkSharing, false);
+});
