@@ -846,7 +846,6 @@ function avatar(member: Member): HTMLElement {
     badge.textContent = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
     badge.style.setProperty("--color", colorOf(member.userId));
     badge.classList.toggle("controller", member.userId === currentController);
-    // You, always told apart from everyone else (a different shape, so the control ring still reads the same).
     badge.classList.toggle("self", member.userId === user);
     badge.classList.toggle("offline", !member.online);
     if (member.handRaised) badge.append(icon("hand", "hand"));
@@ -906,6 +905,13 @@ function renderAvatars(members: Member[]) {
         more.textContent = `+${sorted.length - AVATARS_SHOWN}`;
         more.dataset.tip = sorted.slice(AVATARS_SHOWN).map(member => member.name).join(", ");
         shown.push(more);
+    }
+    // You first, then a divider, then everyone else.
+    if (shown.length > 1 && sorted[0]?.userId === user) {
+        const divider = document.createElement("span");
+        divider.className = "avatar-divider";
+        divider.setAttribute("aria-hidden", "true");
+        shown.splice(1, 0, divider);
     }
     element("avatars").replaceChildren(...shown);
 }
@@ -1260,7 +1266,7 @@ function showStarting(starting: boolean) {
             return finish("The session couldn't start. Try a new one, and tell us if it keeps happening.");
         }
         element("starting-detail").textContent = minutes < 2
-            ? "The session sandbox is starting up. This can take a minute or two."
+            ? "The session sandbox is starting up. Spinning up a new image may take a minute or two."
             : "This is taking longer than usual. We'll give up after 10 minutes and notify you.";
         // While starting, check now and then whether it failed (the control plane ends it).
         if (minutes > 0.5) refreshMembers();

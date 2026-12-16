@@ -514,9 +514,18 @@ a.brand.small:hover #title-text {
     transform: translateY(-2px);
 }
 
-/* You: a rounded square among circles. */
-.avatar.self {
-    border-radius: 8px;
+/* You come first, set apart from everyone else by a thin divider. */
+.avatar-divider {
+    flex: none;
+    align-self: center;
+    width: 1px;
+    height: 20px;
+    margin: 0 8px 0 10px;
+    background: var(--border-strong);
+}
+
+.avatar-divider + .avatar {
+    margin-left: 0;
 }
 
 .avatar.controller {
