@@ -73,6 +73,10 @@
         <div class="card">
             <div class="brand"><svg class="logo"><use href="#icon-cup"/></svg><h1>teapartty</h1></div>
             <p class="muted">Signed in as <strong id="lobby-name"></strong>. <a href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a></p>
+            <div id="paused" class="paused" role="status" hidden>
+                <span id="paused-text"></span>
+                <button type="button" id="resume" class="primary" hidden>Resume</button>
+            </div>
             <form id="create">
                 <input id="title" maxlength="100" placeholder="Session title (optional)" aria-label="Session title">
                 <button class="primary">New session</button>

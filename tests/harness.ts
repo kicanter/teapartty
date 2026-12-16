@@ -103,7 +103,9 @@ export async function startDaemon(port: number, session: string, host: string, e
 
 // The full local stack the page uses: emulator, control plane in local mode (it starts a daemon per session, with
 // the tests' shell settings), and the page server in front of it.
-export type Stack = { webURL: string; emulatorURL: string; apiLog: () => string };
+// apiURL is the control plane itself, which trusts the x-ms-client-principal header (the page server sets it), so
+// tests can act as any user, e.g. an admin.
+export type Stack = { webURL: string; emulatorURL: string; apiURL: string; apiLog: () => string };
 
 export async function startStack(): Promise<Stack> {
     const emulatorPort = freePort();
@@ -130,7 +132,7 @@ export async function startStack(): Promise<Stack> {
     let webLog = "";
     web.stdout!.on("data", chunk => { webLog += chunk; });
     await until(() => webLog.includes("serving"), 5000, () => "web server didn't start");
-    return { webURL: `http://127.0.0.1:${webPort}`, emulatorURL: `http://127.0.0.1:${emulatorPort}`, apiLog: () => apiLog };
+    return { webURL: `http://127.0.0.1:${webPort}`, emulatorURL: `http://127.0.0.1:${emulatorPort}`, apiURL: `http://127.0.0.1:${apiPort}`, apiLog: () => apiLog };
 }
 
 export async function until(condition: () => boolean, timeoutMs: number, describe: () => string) {

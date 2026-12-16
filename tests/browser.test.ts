@@ -604,3 +604,38 @@ test("the lobby lists your open sessions to rejoin, and the logo leads there", a
     await Promise.all([kieran.waitForNavigation(), kieran.click("#session-list a")]);
     await waitForStatus(kieran, "You have control");
 });
+
+test("the lobby starts a session ahead of time, and New session opens that one", async () => {
+    const stack = await startStack();
+    const kieran = await signIn(stack, "kieran", "/");
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    await until(() => stack.apiLog().includes("session prepared"), 10000, () => stack.apiLog());
+    const prepared = /session prepared"? session=(\w+)/.exec(stack.apiLog())![1];
+    await kieran.type("#title", "pairing");
+    await Promise.all([kieran.waitForNavigation(), kieran.click("#create button")]);
+    assert.equal(new URL(kieran.url()).pathname, `/s/${prepared}`);
+    await waitForStatus(kieran, "You have control");
+    assert.equal(await kieran.$eval("#title-text", title => title.textContent), "pairing");
+});
+
+test("a budget alert pauses teapartty: sessions end, the lobby says so, and an admin resumes it", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran");
+    const pause = await fetch(`${stack.apiURL}/api/v1/budget/alert`, { method: "POST", body: "{}" });
+    assert.equal(pause.status, 200);
+    await kieran.waitForFunction(() => document.getElementById("message-text")!.textContent!.includes("paused"), { timeout: 5000 });
+
+    await kieran.goto(stack.webURL + "/");
+    await kieran.waitForSelector("#paused:not([hidden])");
+    assert.match(await kieran.$eval("#paused-text", text => text.textContent!), /budget was reached/);
+    assert.equal(await kieran.$eval("#create button", button => (button as HTMLButtonElement).disabled), true);
+    assert.equal(await kieran.$eval("#resume", button => (button as HTMLElement).hidden), true, "a non-admin sees Resume");
+
+    // An admin (a Static Web Apps role) resumes it.
+    const admin = Buffer.from(JSON.stringify({ identityProvider: "github", userId: "boss", userDetails: "boss", userRoles: ["authenticated", "admin"] })).toString("base64");
+    const resumed = await fetch(`${stack.apiURL}/api/v1/admin/resume`, { method: "POST", headers: { "x-ms-client-principal": admin } });
+    assert.equal(resumed.status, 204);
+    await kieran.reload();
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    await kieran.waitForFunction(() => document.getElementById("paused")!.hidden);
+});

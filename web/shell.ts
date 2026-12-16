@@ -57,6 +57,7 @@ const SESSION_END_REASONS: Record<number, string> = {
     3: "The session ended: it reached the 4 hour limit.",
     4: "The session ended: the host was away too long.",
     5: "The session couldn't start. Try a new one.",
+    7: "The session ended: teapartty is paused for now (this month's budget was reached).",
 };
 const REJECT_REASONS: Record<number, string> = {
     1: "you don't have control",
@@ -314,7 +315,8 @@ const pointers = new Map<string, Pointer>(); // by session-scoped user id
 
 // Predict where a pointer is going from its velocity, instead of replaying where it went. Lower lag, but it can
 // overshoot for a moment when someone stops suddenly.
-const POINTER_PREDICT = false;
+// Try it with ?pointers=predict on a session's link.
+const POINTER_PREDICT = new URLSearchParams(location.search).get("pointers") === "predict";
 const PREDICT_MAX_MS = 300;
 // The spring that eases a drawn pointer toward where it should be (critically damped: no wobble).
 const SPRING_RATE = 28;
@@ -714,10 +716,37 @@ async function showOpenSessions() {
     }));
 }
 
+// The session started for this lobby visit ahead of time (see api/prepare.go), claimed by "New session".
+let preparedID = "";
+
+// Whether teapartty is paused (the budget was reached). If so, new sessions can't start, and an admin can resume.
+async function showPauseState(): Promise<boolean> {
+    const state = await call("GET", "/api/v1/status").catch(() => ({ status: 0, body: {} as any }));
+    const paused = state.status === 200 && state.body.paused === true;
+    element("paused").hidden = !paused;
+    (element("create").querySelector("button") as HTMLButtonElement).disabled = paused;
+    if (paused) {
+        element("paused-text").textContent = `teapartty is paused: ${state.body.reason || "an admin paused it"}.`;
+        element("resume").hidden = !state.body.admin;
+    }
+    return paused;
+}
+
 function showLobby(name: string) {
     element("lobby-name").textContent = name;
     show("lobby");
     showOpenSessions();
+    element("resume").addEventListener("click", async () => {
+        const resumed = await call("POST", "/api/v1/admin/resume");
+        if (resumed.status === 204) location.reload();
+        else element("paused-text").textContent = resumed.body.error ?? `Couldn't resume (${resumed.status}).`;
+    });
+    // Start a session now, while you decide on a title, so "New session" opens one that's already running.
+    showPauseState().then(async paused => {
+        if (paused) return;
+        const prepared = await call("POST", "/api/v1/sessions", { prepare: true }).catch(() => ({ status: 0, body: {} as any }));
+        if ((prepared.status === 200 || prepared.status === 201) && prepared.body.id) preparedID = prepared.body.id;
+    });
     const lobbyError = (message: string) => {
         element("lobby-error").textContent = message;
         element("lobby-error").hidden = !message;
@@ -771,7 +800,13 @@ function showLobby(name: string) {
         createButton.disabled = true;
         createButton.textContent = "Creating session...";
         lobbyError("");
-        const created = await call("POST", "/api/v1/sessions", { title }).catch(() => ({ status: 0, body: {} as any }));
+        // Claim the session started ahead of time, or start one now if there isn't one (or it's gone).
+        let created = { status: 0, body: {} as any };
+        if (preparedID) {
+            created = await call("POST", `/api/v1/sessions/${preparedID}/claim`, { title }).catch(() => created);
+            if (created.status === 200) created.status = 201;
+        }
+        if (created.status !== 201) created = await call("POST", "/api/v1/sessions", { title }).catch(() => ({ status: 0, body: {} as any }));
         if (created.status !== 201) {
             createButton.disabled = false;
             createButton.textContent = "New session";
@@ -1248,8 +1283,8 @@ function showStarting(starting: boolean) {
             return finish("The session couldn't start. Try a new one, and tell us if it keeps happening.");
         }
         element("starting-detail").textContent = minutes < 2
-            ? "Its sandbox is starting up. The first session can take a minute or two."
-            : "This is taking longer than usual. It gives up after 10 minutes and tells you.";
+            ? "The session sandbox is starting up. This can take a minute or two."
+            : "This is taking longer than usual. We'll give up after 10 minutes and notify you.";
         // While starting, check now and then whether it failed (the control plane ends it).
         if (minutes > 0.5) refreshMembers();
         setTimeout(update, 15000);

@@ -327,6 +327,21 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     color: var(--text);
 }
 
+.paused {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin: 16px 0 0;
+    padding: 10px 14px;
+    border: 1px solid rgba(226, 168, 87, 0.5);
+    border-radius: var(--radius);
+    color: var(--amber);
+}
+
+.paused span {
+    flex: 1;
+}
+
 #your-sessions {
     margin-top: 22px;
 }
