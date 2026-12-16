@@ -213,7 +213,7 @@ func (s *server) disconnected(ctx context.Context, who scopedID, connection stri
 	if who.isDaemon {
 		// The daemon exits when the shell does, which ends the session.
 		slog.Info("daemon disconnected, ending the session", "session", who.sessionID)
-		return s.endSession(ctx, who.sessionID)
+		return s.endSession(ctx, who.sessionID, endedShellExited)
 	}
 	left := false
 	updated, err := s.store.update(ctx, who.sessionID, func(stored *session) bool {

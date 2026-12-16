@@ -250,7 +250,7 @@ func (s *server) deleteSession(writer http.ResponseWriter, request *http.Request
 		writeError(writer, http.StatusForbidden, "only the host can end the session")
 		return
 	}
-	if err := s.endSession(request.Context(), current.ID); err != nil {
+	if err := s.endSession(request.Context(), current.ID, endedByHost); err != nil {
 		s.fail(writer, "ending a session", err)
 		return
 	}
@@ -258,18 +258,44 @@ func (s *server) deleteSession(writer http.ResponseWriter, request *http.Request
 	writer.WriteHeader(http.StatusNoContent)
 }
 
-// Stops the session's daemon and marks the session ended.
-func (s *server) endSession(ctx context.Context, sessionID string) error {
-	if err := s.sandboxes.stop(ctx, sessionID); err != nil {
-		return err
-	}
+// Why a session ended, in the Session_Ended message (Session_End_Reason in src/libteapartty/lib.odin).
+type endReason int
+
+const (
+	endedByHost       endReason = 1
+	endedShellExited  endReason = 2
+	endedLifetime     endReason = 3
+	endedHostAway     endReason = 4
+	endedNeverStarted endReason = 5
+	endedOther        endReason = 6
+)
+
+const typeSessionEnded = 106
+
+// Marks the session ended, tells everyone in it at once (before the slow part), then stops its daemon. If stopping
+// fails, the cleanup timer stops it later: the session is already ended.
+func (s *server) endSession(ctx context.Context, sessionID string, reason endReason) error {
+	changed := false
 	_, err := s.store.update(ctx, sessionID, func(stored *session) bool {
 		if stored.Status == statusEnded {
 			return false
 		}
 		stored.end()
+		changed = true
 		return true
 	})
+	if err != nil && !errors.Is(err, errNotFound) {
+		return err
+	}
+	if changed {
+		message := map[string]any{"version": protocolVersion, "type": typeSessionEnded, "reason": int(reason)}
+		if pushErr := s.realtime.sendToGroup(ctx, outGroup(sessionID), message); pushErr != nil {
+			s.log.Warn("announcing a session's end", "session", sessionID, "error", pushErr)
+		}
+	}
+	if stopErr := s.sandboxes.stop(ctx, sessionID); stopErr != nil {
+		return stopErr
+	}
 	return err
 }
 

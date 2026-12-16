@@ -18,7 +18,7 @@ func (s *server) cleanup(ctx context.Context) {
 	}
 	for _, sandbox := range sandboxes {
 		current, err := s.store.read(ctx, sandbox.sessionID)
-		reason := ""
+		reason, why := "", endedOther
 		switch {
 		case errors.Is(err, errNotFound):
 			reason = "no session"
@@ -28,18 +28,18 @@ func (s *server) cleanup(ctx context.Context) {
 		case current.Status == statusEnded:
 			reason = "session ended"
 		case sandbox.finished:
-			reason = "daemon exited"
+			reason, why = "daemon exited", endedShellExited
 		case s.now().Sub(current.CreatedAt) > sessionLifetime:
-			reason = "lifetime reached"
+			reason, why = "lifetime reached", endedLifetime
 		case current.Status == statusStarting && s.now().Sub(current.CreatedAt) > startTimeout:
-			reason = "daemon never connected"
+			reason, why = "daemon never connected", endedNeverStarted
 		case current.HostAwaySince != nil && s.now().Sub(*current.HostAwaySince) > hostAwayGrace:
-			reason = "host away too long"
+			reason, why = "host away too long", endedHostAway
 		default:
 			continue
 		}
 		s.log.Info("cleaning up a session", "session", sandbox.sessionID, "reason", reason)
-		if err := s.endSession(ctx, sandbox.sessionID); err != nil && !errors.Is(err, errNotFound) {
+		if err := s.endSession(ctx, sandbox.sessionID, why); err != nil && !errors.Is(err, errNotFound) {
 			s.log.Error("ending a session", "session", sandbox.sessionID, "error", err)
 		}
 	}

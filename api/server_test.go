@@ -230,6 +230,10 @@ func TestSessionLifecycle(t *testing.T) {
 	if len(api.sandboxes.stopped) != 1 || api.sandboxes.stopped[0] != id {
 		t.Fatalf("daemon not stopped: %v", api.sandboxes.stopped)
 	}
+	// Everyone in it hears at once, and why.
+	if ended := api.realtime.sentTo(outGroup(id), typeSessionEnded); len(ended) != 1 || ended[0].message["reason"] != float64(endedByHost) {
+		t.Fatalf("session ended messages %+v", ended)
+	}
 	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "aad/333", ""); status != http.StatusGone {
 		t.Fatalf("join after end: %d", status)
 	}
