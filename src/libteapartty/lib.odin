@@ -32,6 +32,7 @@ In_Message_Type :: enum u8 {
     // 5 was Hello (a name and color), retired: presence comes from the control plane. Don't reuse it.
     User_Left        = 6,
     Upload           = 7,
+    Download         = 8,
 }
 
 // Messages the daemon sends clients, on `out`. Values may range from 100+ inclusive.
@@ -44,6 +45,7 @@ Out_Message_Type :: enum u8 {
     Reject        = 104,
     Upload_Result = 105,
     Session_Ended = 106,
+    Download_Part = 107,
 }
 
 // Common to every message on `in`.
@@ -197,6 +199,36 @@ Upload_Result :: struct {
     error:   string `json:"error,omitempty"`,
 }
 
+// Largest file (or folder, archived) a Download takes out of the session, and how long reading it may take. The
+// daemon does the reading itself, so the terminal pauses while it does.
+DOWNLOAD_MAX_BYTES :: 10 * 1024 * 1024
+DOWNLOAD_TIMEOUT_MS :: 10_000
+// How much of it each Download_Part carries, so its message (base64 in JSON) stays under Web PubSub's 1 MB limit.
+DOWNLOAD_PART_BYTES :: 512 * 1024
+// Downloads a second, on average, with bursts of up to DOWNLOAD_BURST.
+DOWNLOAD_RATE :: 1
+DOWNLOAD_BURST :: 3
+
+// Host-only: a file or folder to take out of the session, at `path` (absolute, or relative to the directory the shell
+// started in). Read as the shell's user, so it can't read anything the shell couldn't. A folder comes as a .tar.gz.
+Download :: struct {
+    using _: In_Header,
+    path:    string,
+}
+
+// One part of a Download, for the user who asked: `index` of `total`, in order. `name` is what to save it as (the
+// file's name, or the folder's with .tar.gz). If it failed, there's one part with `error` set and no data.
+Download_Part :: struct {
+    using _: Out_Header,
+    user_id: string `json:"userId"`,
+    path:    string,
+    name:    string,
+    index:   int,
+    total:   int,
+    base64:  string,
+    error:   string `json:"error,omitempty"`,
+}
+
 // Why a session ended.
 Session_End_Reason :: enum u8 {
     Invalid       = 0,
@@ -206,6 +238,7 @@ Session_End_Reason :: enum u8 {
     Host_Away     = 4, // the host was gone past the grace period
     Never_Started = 5,
     Other         = 6,
+    Paused        = 7, // teapartty was paused, e.g. the month's budget ran out
 }
 
 // The session is over. Sent by the control plane (not the daemon) as soon as it ends, before its sandbox stops.
@@ -242,6 +275,8 @@ in_message_type :: proc($T: typeid) -> In_Message_Type {
         return .User_Left
     } else when T == Upload {
         return .Upload
+    } else when T == Download {
+        return .Download
     } else {
         #panic("not a message sent on `in`")
     }
@@ -263,6 +298,8 @@ out_message_type :: proc($T: typeid) -> Out_Message_Type {
         return .Upload_Result
     } else when T == Session_Ended {
         return .Session_Ended
+    } else when T == Download_Part {
+        return .Download_Part
     } else {
         #panic("not a message sent on `out`")
     }

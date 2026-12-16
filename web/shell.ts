@@ -1187,6 +1187,56 @@ function setUpUploads() {
     });
 }
 
+// --- downloads (host only) ---
+
+// The daemon reads the file (or archives the folder, as a .tar.gz) as the shell's user, at most 10 MB, and sends it
+// back as Download_Part messages of up to 512 KB each. Those go to everyone in the session (the daemon can only send
+// to the group), so the page keeps only the ones for its own user.
+const DOWNLOAD_WAIT_MS = 60_000;
+let download: { path: string; parts: string[]; received: number; timer: number } | null = null;
+let lastDownloadPath = "";
+
+function startDownload() {
+    if (download) return showNotice("A download is already running.");
+    const path = prompt("Download which file or folder? Its path in the session, absolute or from where the shell " +
+        "started. A folder comes as a .tar.gz.", lastDownloadPath)?.trim();
+    if (!path) return;
+    lastDownloadPath = path;
+    const timer = window.setTimeout(() => {
+        download = null;
+        showNotice(`Downloading ${path} took too long.`);
+    }, DOWNLOAD_WAIT_MS);
+    download = { path, parts: [], received: 0, timer };
+    sendToGroup(JSON.stringify({ version: 1, type: 8, path }));
+    showNotice(`Downloading ${path}...`);
+}
+
+// A Download_Part for this user.
+function downloadPart(data: { path: string; name: string; index: number; total: number; base64: string; error?: string }) {
+    if (!download || data.path !== download.path) return;
+    const current = download;
+    if (data.error) {
+        clearTimeout(current.timer);
+        download = null;
+        return showNotice(`Couldn't download ${data.path}: ${data.error}.`);
+    }
+    if (current.parts[data.index] === undefined) current.received++;
+    current.parts[data.index] = data.base64;
+    if (current.received < data.total) {
+        showNotice(`Downloading ${data.path}: ${Math.round(current.received / data.total * 100)}%...`);
+        return;
+    }
+    clearTimeout(current.timer);
+    download = null;
+    const blob = new Blob(current.parts.map(part => Uint8Array.from(atob(part), character => character.charCodeAt(0))));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = data.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    showNotice(`Downloaded ${data.path} (${megabytes(blob.size)}).`);
+}
+
 // --- sharing (host only) ---
 
 let access: { linkSharing: boolean; invited: Invite[] } = { linkSharing: false, invited: [] };
@@ -1291,6 +1341,7 @@ function setUpHostControls() {
     element("host-controls").hidden = false;
     setUpSharing();
     setUpUploads();
+    element("download").addEventListener("click", startDownload);
     element("end").hidden = false;
     element("reclaim").addEventListener("click", () => {
         if (currentController === user) return showNotice("You already have control.");
@@ -1395,6 +1446,10 @@ function connect(connectionUrl: string) {
             const data = frame.data;
             if (data?.type === 105) {
                 if (data.userId === user) uploadAnswered(data.path, data.error);
+                return;
+            }
+            if (data?.type === 107) {
+                if (data.userId === user) downloadPart(data);
                 return;
             }
             // A controller we don't know the name of yet.

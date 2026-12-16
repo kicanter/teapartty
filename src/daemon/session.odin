@@ -40,28 +40,34 @@ Session :: struct {
     rejects:    Reject_Run,
     user:       Shell_User, // who the shell (and uploaded files) run as
     uploads:    Upload_Quota,
+    downloads:  Token_Bucket,
 }
 
-// What the session has taken in uploads so far, and a token bucket for their rate.
+// What the session has taken in uploads so far, and the rate they come at.
 Upload_Quota :: struct {
-    files:    int,
-    bytes:    int,
-    tokens:   f64,
-    refilled: time.Tick, // when `tokens` was last topped up, zero before the first upload
+    files: int,
+    bytes: int,
+    rate:  Token_Bucket,
 }
 
-// Takes one upload's token, false if uploads are coming faster than UPLOAD_RATE (after a burst of UPLOAD_BURST).
-take_upload_token :: proc(quota: ^Upload_Quota) -> bool {
+// A rate limit: `tokens` refill at a rate a second, up to a burst.
+Token_Bucket :: struct {
+    tokens:   f64,
+    refilled: time.Tick, // when `tokens` was last topped up, zero before the first take
+}
+
+// Takes one token, false if they're being taken faster than `rate` a second (after a burst of `burst`).
+take_token :: proc(bucket: ^Token_Bucket, rate, burst: f64) -> bool {
     now := time.tick_now()
-    if quota.refilled == {} {
-        quota.tokens = lib.UPLOAD_BURST
+    if bucket.refilled == {} {
+        bucket.tokens = burst
     } else {
-        elapsed := time.duration_seconds(time.tick_diff(quota.refilled, now))
-        quota.tokens = min(quota.tokens + elapsed * lib.UPLOAD_RATE, lib.UPLOAD_BURST)
+        elapsed := time.duration_seconds(time.tick_diff(bucket.refilled, now))
+        bucket.tokens = min(bucket.tokens + elapsed * rate, burst)
     }
-    quota.refilled = now
-    if quota.tokens < 1 {return false}
-    quota.tokens -= 1
+    bucket.refilled = now
+    if bucket.tokens < 1 {return false}
+    bucket.tokens -= 1
     return true
 }
 
@@ -409,7 +415,7 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         quota := &session.uploads
         if sender != session.host {
             problem = "only the host can upload files"
-        } else if !take_upload_token(quota) {
+        } else if !take_token(&quota.rate, lib.UPLOAD_RATE, lib.UPLOAD_BURST) {
             problem = "too many uploads at once (at most 20 a second)"
         } else if quota.files >= lib.UPLOAD_SESSION_MAX_FILES {
             problem = "the session already has 1000 uploaded files, the most it takes"
@@ -429,6 +435,34 @@ handle_message :: proc(session: ^Session, raw: []u8, frame: Frame) -> Web_PubSub
         }
         log.infof("upload of %q from %s: %s", upload.path, sender, problem if problem != "" else "saved")
         return publish(session, lib.Upload_Result{user_id = sender, path = upload.path, error = problem})
+    case .Download:
+        if from_server {return .None}
+        download, download_ok := decode_data(lib.Download, raw, context.temp_allocator)
+        if !download_ok {return .None}
+        if sender != session.host {
+            return publish(session, lib.Download_Part{user_id = sender, path = download.path, total = 1, error = "only the host can download files"})
+        }
+        if !take_token(&session.downloads, lib.DOWNLOAD_RATE, lib.DOWNLOAD_BURST) {
+            return publish(session, lib.Download_Part{user_id = sender, path = download.path, total = 1, error = "too many downloads at once (one a second)"})
+        }
+        // The terminal pauses while the file is read, so send what it has first.
+        flush_output(session) or_return
+        result := read_download(download.path, session.user, context.temp_allocator)
+        log.infof("download of %q from %s: %s", download.path, sender, result.problem if result.problem != "" else "sent")
+        if result.problem != "" {
+            return publish(session, lib.Download_Part{user_id = sender, path = download.path, total = 1, error = result.problem})
+        }
+        // Even an empty file is one (empty) part.
+        total := max(1, (len(result.data) + lib.DOWNLOAD_PART_BYTES - 1) / lib.DOWNLOAD_PART_BYTES)
+        for index in 0 ..< total {
+            start := index * lib.DOWNLOAD_PART_BYTES
+            part := result.data[start:min(start + lib.DOWNLOAD_PART_BYTES, len(result.data))]
+            encoded, encode_err := base64.encode(part, allocator = context.temp_allocator)
+            if encode_err != nil {return .None}
+            publish(session, lib.Download_Part{
+                user_id = sender, path = download.path, name = result.name, index = index, total = total, base64 = encoded,
+            }) or_return
+        }
     case .Invalid:
         log.debugf("ignoring a message with no type from %s", who)
     }
