@@ -554,3 +554,37 @@ test("if the first connection never opens, a later one still shows the screen", 
     await typeLine(page, "echo reconnected-$((40+2))");
     await waitForScreen(page, "reconnected-42");
 });
+
+test("with more than 6 people, only the host's and the controller's pointers are shared", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran", 900, 500);
+    const guests: Page[] = [];
+    for (let i = 1; i <= 6; i++) guests.push(await join(stack, `guest${i}`, `${path}?renderer=html`, 500, 400));
+    const guest = guests[0];
+    await kieran.bringToFront();
+    await kieran.waitForFunction(() => document.querySelectorAll("#avatars .avatar:not(.more)").length >= 6, { timeout: 15000 });
+
+    // Counts the pointer positions each page sends.
+    const countSends = (page: Page) => page.evaluate(() => {
+        const send = WebSocket.prototype.send;
+        (window as any).pointerSends = 0;
+        WebSocket.prototype.send = function (data) {
+            if (typeof data === "string" && data.includes(":pointers") && data.includes('"x"')) (window as any).pointerSends++;
+            return send.call(this, data);
+        };
+    });
+    const sweep = async (page: Page) => {
+        await page.bringToFront();
+        const rect = (await (await page.$("#grid"))!.boundingBox())!;
+        for (let i = 0; i < 10; i++) {
+            await page.mouse.move(rect.x + 20 + i * 30, rect.y + 20 + (i % 3) * 20);
+            await new Promise(resolve => setTimeout(resolve, 60));
+        }
+        await new Promise(resolve => setTimeout(resolve, 400));
+        return page.evaluate(() => (window as any).pointerSends as number);
+    };
+    await countSends(guest);
+    await countSends(kieran);
+    assert.equal(await sweep(guest), 0, "a guest's pointer was shared in a session of 7");
+    assert.ok(await sweep(kieran) > 0, "the host's pointer wasn't shared");
+});

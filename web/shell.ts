@@ -180,6 +180,7 @@ const imports = {
             status.style.setProperty("--dot", colorOf(controller));
             if (currentView) renderAvatars(currentView.members);
             if (currentView && isHost) renderMemberList(currentView.members);
+            checkPointerSharing();
             status.dataset.epoch = String(epoch);
             status.dataset.controller = controller;
         },
@@ -436,6 +437,20 @@ const POINTER_INTERVAL_MS = 250;
 const POINTER_SETTLE_MS = 150;
 const POINTER_MIN_CELLS = 1;
 const POINTER_SAMPLE_MS = 30;
+// In a session with more people online than this, only the host's and the controller's pointers are shared: with
+// everyone's, traffic grows with the square of the group, and the screen fills with pointers.
+const POINTERS_EVERYONE_MAX = 6;
+
+// Whether this user's pointer is shared right now.
+function sharesPointer(): boolean {
+    const online = currentView?.members.filter(member => member.online).length ?? 0;
+    return online <= POINTERS_EVERYONE_MAX || isHost || currentController === user;
+}
+
+// After presence or control changes: stop sharing a pointer that shouldn't be any more.
+function checkPointerSharing() {
+    if (!sharesPointer() && pointerSent) pointerGone();
+}
 
 let pointerLatest: { x: number; y: number } | null = null; // where this user's pointer is now
 let pointerSent: { x: number; y: number } | null = null; // where the others last heard it was
@@ -453,6 +468,7 @@ const round = (value: number) => Math.round(value * 100) / 100;
 
 // Sends the latest position (with the path to it and its velocity), unless the others already have it.
 function flushPointer() {
+    if (!sharesPointer()) return;
     const latest = pointerLatest;
     if (!latest || (pointerSent && latest.x === pointerSent.x && latest.y === pointerSent.y)) return;
     const samples = pointerSamples.slice(0, -1); // the last sample is `latest` itself
@@ -737,6 +753,7 @@ function updateMembers(session: SessionView) {
     updateHandButton();
     renderAvatars(session.members);
     if (isHost) renderMemberList(session.members);
+    checkPointerSharing();
 
     // Guests see when the session will end if the host doesn't come back.
     const away = element("away");
