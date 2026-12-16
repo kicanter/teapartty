@@ -868,7 +868,10 @@ function toggleAccountMenu() {
 
 
 async function setHand(raised: boolean) {
-    await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised });
+    const answer = await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised });
+    // Shown at once from the answer, rather than when the presence push comes back.
+    if (answer.status === 200) updateMembers(answer.body);
+    else showNotice(answer.body.error ?? `Couldn't ${raised ? "raise" : "lower"} your hand (${answer.status}).`);
 }
 
 element("hand").addEventListener("click", () => setHand(!myHandRaised()));
@@ -1382,7 +1385,7 @@ async function joinSession(id: string) {
     setUpAccountMenu(`${signedIn.userDetails} (${PROVIDERS[signedIn.identityProvider] ?? signedIn.identityProvider})`);
     updateMembers(session);
     // Presence is pushed, so this is only a backstop for a missed push.
-    setInterval(refreshMembers, 60000);
+    setInterval(refreshMembers, 15000);
 
     const { instance } = await WebAssembly.instantiateStreaming(fetch("/teapartty.wasm"), imports);
     wasm = instance.exports as unknown as Exports;

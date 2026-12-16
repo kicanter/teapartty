@@ -74,7 +74,8 @@ func (s *server) raiseHand(writer http.ResponseWriter, request *http.Request, ca
 		return
 	}
 	s.pushPresence(request.Context(), updated)
-	writer.WriteHeader(http.StatusNoContent)
+	// The session as the caller now sees it, so their page shows the change without waiting for the push.
+	writeJSON(writer, http.StatusOK, view(updated, caller, s.now()))
 }
 
 // POST /api/v1/sessions/{id}/remove {"userId": "<session-scoped id>"}, host only: removes a member, closes their

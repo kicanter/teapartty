@@ -490,7 +490,7 @@ func TestPresenceHandsAndRemoval(t *testing.T) {
 	}
 
 	// Raising a hand shows up in the next push. Non-members can't.
-	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/hand", "github/2", `{"raised":true}`); status != http.StatusNoContent {
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/hand", "github/2", `{"raised":true}`); status != http.StatusOK {
 		t.Fatalf("raise hand: %d", status)
 	}
 	pushes = api.realtime.sentTo(out, typePresence)
