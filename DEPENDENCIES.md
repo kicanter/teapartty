@@ -34,4 +34,4 @@ packages with apt, pacman, or dnf, and the pinned Odin, Zig, and Node into `~/.l
 
 ### `teapartty.wasm`
 
-A browser with WebAssembly.
+A browser with WebAssembly. The WebGL renderer needs WebGL2, without it the page shows HTML instead.
