@@ -24,6 +24,17 @@ type session struct {
 	HostAwaySince *time.Time `json:"hostAwaySince,omitempty"`
 	// Members the host removed. They can't rejoin, even with link sharing, unless the host invites them again.
 	Removed []invite `json:"removed,omitempty"`
+	// Started ahead of time while its host is in the lobby, and not theirs yet: hidden from lists, closed to joins, and
+	// ended by cleanup if not claimed within preparedTimeout (see prepare.go).
+	Prepared bool `json:"prepared,omitempty"`
+}
+
+// Whether teapartty is paused, e.g. because the month's budget was reached (see budget.go). Kept in the same container
+// as the sessions, in a document of its own that never expires.
+type pauseState struct {
+	Paused bool      `json:"paused"`
+	Since  time.Time `json:"since,omitzero"`
+	Reason string    `json:"reason,omitempty"`
 }
 
 type member struct {
@@ -80,8 +91,12 @@ type store interface {
 	update(ctx context.Context, id string, change func(s *session) bool) (*session, error)
 	// How many sessions the user hosts that haven't ended.
 	countHostedBy(ctx context.Context, user userID) (int, error)
-	// The sessions that haven't ended which the user hosts or is a member of.
+	// The sessions that haven't ended which the user hosts or is a member of (including prepared ones).
 	openFor(ctx context.Context, user userID) ([]*session, error)
+	// Every session that hasn't ended.
+	allOpen(ctx context.Context) ([]*session, error)
+	pause(ctx context.Context) (pauseState, error)
+	setPause(ctx context.Context, state pauseState) error
 }
 
 // Retries an optimistic read-modify-write a few times.
@@ -98,6 +113,7 @@ func updateWithRetry(ctx context.Context, attempt func() (*session, error)) (*se
 type memoryStore struct {
 	mutex    sync.Mutex
 	sessions map[string]*session
+	paused   pauseState
 }
 
 func newMemoryStore() *memoryStore { return &memoryStore{sessions: map[string]*session{}} }
@@ -159,6 +175,31 @@ func (m *memoryStore) openFor(ctx context.Context, user userID) ([]*session, err
 		}
 	}
 	return open, nil
+}
+
+func (m *memoryStore) allOpen(ctx context.Context) ([]*session, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	var open []*session
+	for _, s := range m.sessions {
+		if s.Status != statusEnded {
+			open = append(open, clone(s))
+		}
+	}
+	return open, nil
+}
+
+func (m *memoryStore) pause(ctx context.Context) (pauseState, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	return m.paused, nil
+}
+
+func (m *memoryStore) setPause(ctx context.Context, state pauseState) error {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	m.paused = state
+	return nil
 }
 
 func (m *memoryStore) update(ctx context.Context, id string, change func(s *session) bool) (*session, error) {

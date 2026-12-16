@@ -110,7 +110,7 @@ type testAPI struct {
 func newTestAPI(t *testing.T, events eventAuth) *testAPI {
 	api := &testAPI{t: t, store: newMemoryStore(), realtime: &fakeRealtime{}, sandboxes: &fakeSandboxes{finished: map[string]bool{}}}
 	api.clock = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	s := &server{store: api.store, realtime: api.realtime, sandboxes: api.sandboxes, events: events,
+	s := &server{store: api.store, realtime: api.realtime, sandboxes: api.sandboxes, events: events, budget: localEventAuth{},
 		webPubSubOrigin: "teapartty.webpubsub.azure.com", log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		now: func() time.Time { return api.clock }}
 	api.server = s
@@ -625,5 +625,146 @@ func TestListOpenSessions(t *testing.T) {
 	api.call("DELETE", "/api/v1/sessions/"+secondID, "github/1", "")
 	if hosted := list("github/1"); len(hosted) != 1 || hosted[0]["id"] != firstID {
 		t.Fatalf("host's list after ending one %v", hosted)
+	}
+}
+
+func TestPrepareAndClaim(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	status, prepared := api.call("POST", "/api/v1/sessions", "github/1", `{"prepare":true}`)
+	if status != http.StatusCreated {
+		t.Fatalf("prepare: %d %v", status, prepared)
+	}
+	id := prepared["id"].(string)
+	if len(api.sandboxes.started) != 1 {
+		t.Fatalf("prepared session's daemon not started: %v", api.sandboxes.started)
+	}
+	// Preparing again (the lobby reloaded) gives the same one, nothing new starts.
+	if status, again := api.call("POST", "/api/v1/sessions", "github/1", `{"prepare":true}`); status != http.StatusOK || again["id"] != id || len(api.sandboxes.started) != 1 {
+		t.Fatalf("prepare again: %d %v", status, again)
+	}
+	// Nobody can join it, it isn't listed, and only its host can claim it.
+	api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/1", `{"linkSharing":true,"invited":[]}`)
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", ""); status != http.StatusNotFound {
+		t.Fatalf("join a prepared session: %d", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/claim", "github/2", `{"title":"mine"}`); status != http.StatusConflict {
+		t.Fatalf("someone else claiming: %d", status)
+	}
+	api.clock = api.clock.Add(time.Minute)
+	status, claimed := api.call("POST", "/api/v1/sessions/"+id+"/claim", "github/1", `{"title":"pairing"}`)
+	if status != http.StatusOK || claimed["url"] != "/s/"+id || claimed["title"] != "pairing" {
+		t.Fatalf("claim: %d %v", status, claimed)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/claim", "github/1", ""); status != http.StatusConflict {
+		t.Fatalf("claim twice: %d", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", ""); status != http.StatusOK {
+		t.Fatalf("join once claimed: %d", status)
+	}
+	// One that's never claimed is ended after preparedTimeout.
+	_, unclaimed := api.call("POST", "/api/v1/sessions", "github/3", `{"prepare":true}`)
+	api.clock = api.clock.Add(preparedTimeout + time.Minute)
+	api.server.cleanup(context.Background())
+	if stored, _ := api.store.read(context.Background(), unclaimed["id"].(string)); stored.Status != statusEnded {
+		t.Fatalf("unclaimed prepared session %v", stored.Status)
+	}
+	if stored, _ := api.store.read(context.Background(), id); stored.Status == statusEnded {
+		t.Fatal("the claimed session was ended")
+	}
+}
+
+func TestBudgetPause(t *testing.T) {
+	api := newTestAPI(t, localEventAuth{})
+	_, created := api.call("POST", "/api/v1/sessions", "github/1", "")
+	id := created["id"].(string)
+	admin := func(method, path string) int {
+		request := httptest.NewRequest(method, path, nil)
+		encoded, _ := json.Marshal(clientPrincipal{IdentityProvider: "github", UserID: "9", UserDetails: "boss", UserRoles: []string{"authenticated", "admin"}})
+		request.Header.Set("x-ms-client-principal", base64.StdEncoding.EncodeToString(encoded))
+		recorder := httptest.NewRecorder()
+		api.handler.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+
+	request := httptest.NewRequest("POST", "/api/v1/budget/alert", strings.NewReader(`{"schemaId":"azureMonitorCommonAlertSchema"}`))
+	recorder := httptest.NewRecorder()
+	api.handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("budget alert: %d %s", recorder.Code, recorder.Body.String())
+	}
+	// Every open session ends, and everyone in it hears why.
+	if stored, _ := api.store.read(context.Background(), id); stored.Status != statusEnded {
+		t.Fatalf("session after the pause: %v", stored.Status)
+	}
+	if ended := api.realtime.sentTo(outGroup(id), typeSessionEnded); len(ended) != 1 || ended[0].message["reason"] != float64(endedPaused) {
+		t.Fatalf("session ended messages %+v", ended)
+	}
+	// New sessions are refused, the status says so, and only an admin can resume.
+	if status, body := api.call("POST", "/api/v1/sessions", "github/1", ""); status != http.StatusServiceUnavailable || !strings.Contains(body["error"].(string), "budget") {
+		t.Fatalf("create while paused: %d %v", status, body)
+	}
+	if _, status := api.call("GET", "/api/v1/status", "github/1", ""); status["paused"] != true || status["admin"] != false {
+		t.Fatalf("status while paused: %v", status)
+	}
+	if status, _ := api.call("POST", "/api/v1/admin/resume", "github/1", ""); status != http.StatusForbidden {
+		t.Fatalf("non-admin resume: %d", status)
+	}
+	if code := admin("POST", "/api/v1/admin/resume"); code != http.StatusNoContent {
+		t.Fatalf("admin resume: %d", code)
+	}
+	if status, _ := api.call("POST", "/api/v1/sessions", "github/1", ""); status != http.StatusCreated {
+		t.Fatalf("create after resuming: %d", status)
+	}
+}
+
+func TestEntraWebhookAuth(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	keySet := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		json.NewEncoder(writer).Encode(map[string]any{"keys": []map[string]string{{
+			"kty": "RSA", "kid": "test-key",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	}))
+	defer keySet.Close()
+	keys := newEntraKeys("tenant", keySet.Client())
+	keys.url = keySet.URL
+	auth := &entraWebhookAuth{tenantID: "tenant", audiences: budgetAudiences("budget-app"), keys: keys}
+	good := jwt.MapClaims{"iss": "https://sts.windows.net/tenant/", "aud": "api://budget-app", "appid": azureMonitorWebhook,
+		"roles": []string{secureWebhookRole}, "exp": time.Now().Add(time.Hour).Unix()}
+	with := func(name string, value any) jwt.MapClaims {
+		changed := jwt.MapClaims{}
+		for k, v := range good {
+			changed[k] = v
+		}
+		changed[name] = value
+		return changed
+	}
+	check := func(claims jwt.MapClaims) error {
+		token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		token.Header["kid"] = "test-key"
+		signed, _ := token.SignedString(key)
+		request := httptest.NewRequest("POST", "/api/v1/budget/alert", nil)
+		request.Header.Set("Authorization", "Bearer "+signed)
+		return auth.verify(request)
+	}
+	if err := check(good); err != nil {
+		t.Fatalf("a good token: %v", err)
+	}
+	if err := check(with("aud", "budget-app")); err != nil {
+		t.Fatalf("addressed to the client id: %v", err)
+	}
+	for name, claims := range map[string]jwt.MapClaims{
+		"wrong audience": with("aud", "someone-else"),
+		"wrong issuer":   with("iss", "https://sts.windows.net/other/"),
+		"not Monitor":    with("appid", "some-other-app"),
+		"no role":        with("roles", []string{"Reader"}),
+	} {
+		if err := check(claims); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := (&entraWebhookAuth{tenantID: "tenant", keys: keys}).verify(httptest.NewRequest("POST", "/", nil)); err == nil {
+		t.Error("accepted with no audience configured")
 	}
 }

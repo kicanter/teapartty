@@ -109,6 +109,57 @@ func (c *cosmosStore) openFor(ctx context.Context, user userID) ([]*session, err
 	return open, nil
 }
 
+func (c *cosmosStore) allOpen(ctx context.Context) ([]*session, error) {
+	// A cross-partition query, simple filtering only. The pause document has no status, so it never matches.
+	query := "SELECT * FROM c WHERE c.status != @ended AND IS_DEFINED(c.hostUserId)"
+	options := &azcosmos.QueryOptions{QueryParameters: []azcosmos.QueryParameter{{Name: "@ended", Value: statusEnded}}}
+	pager := c.container.NewQueryItemsPager(query, azcosmos.NewPartitionKey(), options)
+	var open []*session
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			var s session
+			if err := json.Unmarshal(item, &s); err != nil {
+				return nil, err
+			}
+			open = append(open, &s)
+		}
+	}
+	return open, nil
+}
+
+// The pause state's document. Its id isn't a session id (those are 16 characters), so readSession never finds it.
+const pauseDocumentID = "pause"
+
+func (c *cosmosStore) pause(ctx context.Context) (pauseState, error) {
+	response, err := c.container.ReadItem(ctx, azcosmos.NewPartitionKeyString(pauseDocumentID), pauseDocumentID, nil)
+	if statusCode(err) == http.StatusNotFound {
+		return pauseState{}, nil
+	}
+	if err != nil {
+		return pauseState{}, err
+	}
+	var state pauseState
+	err = json.Unmarshal(response.Value, &state)
+	return state, err
+}
+
+func (c *cosmosStore) setPause(ctx context.Context, state pauseState) error {
+	document, err := json.Marshal(struct {
+		ID string `json:"id"`
+		pauseState
+		TTL int `json:"ttl"` // never expires
+	}{pauseDocumentID, state, -1})
+	if err != nil {
+		return err
+	}
+	_, err = c.container.UpsertItem(ctx, azcosmos.NewPartitionKeyString(pauseDocumentID), document, nil)
+	return err
+}
+
 func (c *cosmosStore) update(ctx context.Context, id string, change func(s *session) bool) (*session, error) {
 	return updateWithRetry(ctx, func() (*session, error) {
 		s, etag, err := c.readWithETag(ctx, id)

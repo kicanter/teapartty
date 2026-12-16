@@ -110,10 +110,12 @@ func azureServer(log *slog.Logger) (*server, error) {
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	return &server{
-		store:           store,
-		realtime:        &webPubSub{endpoint: config["WEBPUBSUB_ENDPOINT"], hub: config["WEBPUBSUB_HUB"], credential: credential, http: client},
-		sandboxes:       sandboxes,
-		events:          &entraEventAuth{tenantID: config["TENANT_ID"], audience: config["EVENTS_AUDIENCE"], callerObjectID: config["EVENTS_CALLER_OBJECT_ID"], keys: newEntraKeys(config["TENANT_ID"], client)},
+		store:     store,
+		realtime:  &webPubSub{endpoint: config["WEBPUBSUB_ENDPOINT"], hub: config["WEBPUBSUB_HUB"], credential: credential, http: client},
+		sandboxes: sandboxes,
+		events:    &entraEventAuth{tenantID: config["TENANT_ID"], audience: config["EVENTS_AUDIENCE"], callerObjectID: config["EVENTS_CALLER_OBJECT_ID"], keys: newEntraKeys(config["TENANT_ID"], client)},
+		// Optional: without it, budget alerts are refused (and so never pause anything).
+		budget:          &entraWebhookAuth{tenantID: config["TENANT_ID"], audiences: budgetAudiences(os.Getenv("BUDGET_AUDIENCE")), keys: newEntraKeys(config["TENANT_ID"], client)},
 		webPubSubOrigin: endpoint.Host,
 		log:             log,
 		now:             time.Now,
@@ -132,8 +134,17 @@ func localServer(log *slog.Logger) (*server, error) {
 		realtime:        &emulator{base: emulatorURL, hub: setting("WEBPUBSUB_HUB", "teapartty"), http: &http.Client{Timeout: 5 * time.Second}},
 		sandboxes:       newLocalSandboxes(setting("DAEMON", "build/teaparttyd")),
 		events:          localEventAuth{},
+		budget:          localEventAuth{},
 		webPubSubOrigin: emulatorAddress.Host,
 		log:             log,
 		now:             time.Now,
 	}, nil
+}
+
+// The budget app registration's client id, and the identifier URI Azure Monitor may address tokens to instead.
+func budgetAudiences(clientID string) []string {
+	if clientID == "" {
+		return nil
+	}
+	return []string{clientID, "api://" + clientID}
 }

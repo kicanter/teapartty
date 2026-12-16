@@ -11,8 +11,9 @@ import (
 // sign-in. The Function App is linked to the Static Web App, which makes it accept requests only from the Static Web
 // App, so the header can't come from anyone else. Locally, web/serve.ts plays that part.
 type principal struct {
-	user userID
-	name string
+	user  userID
+	name  string
+	roles []string // Static Web Apps roles, e.g. "authenticated", "admin"
 }
 
 type clientPrincipal struct {
@@ -45,5 +46,5 @@ func principalFrom(request *http.Request) (principal, error) {
 	if name == "" {
 		name = client.UserID
 	}
-	return principal{user: user, name: name}, nil
+	return principal{user: user, name: name, roles: client.UserRoles}, nil
 }

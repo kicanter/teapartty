@@ -29,6 +29,8 @@ func (s *server) cleanup(ctx context.Context) {
 			reason = "session ended"
 		case sandbox.finished:
 			reason, why = "daemon exited", endedShellExited
+		case current.Prepared && s.now().Sub(current.CreatedAt) > preparedTimeout:
+			reason = "prepared but never claimed"
 		case s.now().Sub(current.CreatedAt) > sessionLifetime:
 			reason, why = "lifetime reached", endedLifetime
 		case current.Status == statusStarting && s.now().Sub(current.CreatedAt) > startTimeout:

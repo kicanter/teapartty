@@ -26,7 +26,8 @@ type server struct {
 	realtime        realtime
 	sandboxes       sandboxes
 	events          eventAuth
-	webPubSubOrigin string // the host Web PubSub's event requests say they come from
+	budget          eventAuth // Azure Monitor's budget alerts (see budget.go)
+	webPubSubOrigin string    // the host Web PubSub's event requests say they come from
 	log             *slog.Logger
 	now             func() time.Time // time.Now, except in tests
 }
@@ -46,6 +47,10 @@ func (s *server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/sessions", s.signedIn(s.createSession))
 	mux.HandleFunc("GET /api/v1/sessions", s.signedIn(s.listSessions))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/claim", s.signedIn(s.claimSession))
+	mux.HandleFunc("GET /api/v1/status", s.signedIn(s.status))
+	mux.HandleFunc("POST /api/v1/admin/resume", s.signedIn(s.resume))
+	mux.HandleFunc("POST /api/v1/budget/alert", s.budgetAlert)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.signedIn(s.getSession))
 	mux.HandleFunc("DELETE /api/v1/sessions/{id}", s.signedIn(s.deleteSession))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/join", s.signedIn(s.joinSession))
@@ -124,7 +129,8 @@ func view(s *session, caller principal, now time.Time) sessionView {
 
 func (s *server) createSession(writer http.ResponseWriter, request *http.Request, caller principal) {
 	var body struct {
-		Title string `json:"title"`
+		Title   string `json:"title"`
+		Prepare bool   `json:"prepare"` // start one ahead of time, for the lobby (see prepare.go)
 	}
 	if request.ContentLength != 0 {
 		if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096)).Decode(&body); err != nil {
@@ -138,6 +144,13 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	ctx := request.Context()
+	if s.refuseWhilePaused(writer, ctx) {
+		return
+	}
+	if body.Prepare {
+		s.prepareSession(writer, ctx, caller)
+		return
+	}
 	hosted, err := s.store.countHostedBy(ctx, caller.user)
 	if err != nil {
 		s.fail(writer, "counting hosted sessions", err)
@@ -148,15 +161,26 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
+	created, err := s.startSession(ctx, caller, title, false)
+	if err != nil {
+		s.fail(writer, "starting a session", err)
+		return
+	}
+	s.log.Info("session created", "session", created.ID, "host", caller.user.String())
+	writeJSON(writer, http.StatusCreated, map[string]string{"id": created.ID, "title": created.Title, "url": "/s/" + created.ID})
+}
+
+// Records a new session and starts its daemon. If the daemon can't start, the session is ended again.
+func (s *server) startSession(ctx context.Context, caller principal, title string, prepared bool) (*session, error) {
 	now := s.now().UTC()
 	created := &session{
 		ID: newSessionID(), Title: title, HostUserID: caller.user.String(), Status: statusStarting,
 		Members:   []member{{UserID: caller.user.String(), Name: caller.name, JoinedAt: now}},
 		CreatedAt: now, TTL: int((sessionLifetime + endedRetention) / time.Second), Invited: []invite{},
+		Prepared: prepared,
 	}
 	if err := s.store.create(ctx, created); err != nil {
-		s.fail(writer, "creating a session", err)
-		return
+		return nil, err
 	}
 	daemonURL, err := s.realtime.clientURL(ctx, daemonUserID(created.ID), daemonRoles(created.ID), daemonTokenLifetime)
 	if err == nil {
@@ -164,11 +188,9 @@ func (s *server) createSession(writer http.ResponseWriter, request *http.Request
 	}
 	if err != nil {
 		s.store.update(context.WithoutCancel(ctx), created.ID, func(stored *session) bool { stored.end(); return true })
-		s.fail(writer, "starting a session's daemon", err)
-		return
+		return nil, err
 	}
-	s.log.Info("session created", "session", created.ID, "host", caller.user.String())
-	writeJSON(writer, http.StatusCreated, map[string]string{"id": created.ID, "title": created.Title, "url": "/s/" + created.ID})
+	return created, nil
 }
 
 // Reads the session, answering 404 if there's none (or the id isn't a session id).
@@ -209,6 +231,14 @@ func (s *server) joinSession(writer http.ResponseWriter, request *http.Request, 
 	}
 	if current.Status == statusEnded {
 		writeError(writer, http.StatusGone, "the session has ended")
+		return
+	}
+	// Not open to anyone until its host claims it from the lobby.
+	if current.Prepared {
+		writeError(writer, http.StatusNotFound, "no such session")
+		return
+	}
+	if s.refuseWhilePaused(writer, request.Context()) {
 		return
 	}
 	if !current.mayJoin(caller) {
@@ -262,6 +292,9 @@ func (s *server) listSessions(writer http.ResponseWriter, request *http.Request,
 	}
 	summaries := []sessionSummary{}
 	for _, current := range open {
+		if current.Prepared {
+			continue
+		}
 		online := 0
 		for _, member := range current.Members {
 			if member.Online {
@@ -303,6 +336,7 @@ const (
 	endedHostAway     endReason = 4
 	endedNeverStarted endReason = 5
 	endedOther        endReason = 6
+	endedPaused       endReason = 7
 )
 
 const typeSessionEnded = 106
