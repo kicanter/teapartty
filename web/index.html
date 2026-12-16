@@ -30,6 +30,12 @@
         <symbol id="icon-upload" viewBox="0 0 24 24">
             <path d="M12 16V4m0 0L7 9m5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </symbol>
+        <symbol id="icon-takeback" viewBox="0 0 24 24">
+            <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+        <symbol id="icon-end" viewBox="0 0 24 24">
+            <path d="M12 3v8M6.3 6.6a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </symbol>
         <symbol id="icon-close" viewBox="0 0 24 24">
             <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </symbol>
@@ -106,7 +112,7 @@
                 </span>
             </span>
             <span id="host-controls" hidden>
-                <button id="reclaim" title="Take control back">Take back</button>
+                <button id="reclaim" title="Take control back"><svg><use href="#icon-takeback"/></svg><span class="label">Take back</span></button>
                 <span id="upload-menu" class="menu">
                     <button id="upload" title="Upload files or a folder into the session (or drop them on the terminal)"><svg><use href="#icon-upload"/></svg><span class="label">Upload</span></button>
                     <span id="upload-choices" class="popover" hidden>
@@ -120,7 +126,7 @@
             </span>
             <button id="hand" hidden><svg><use href="#icon-hand"/></svg><span>Raise hand</span></button>
             <button id="copy-link" title="Copy the session's link"><svg><use href="#icon-link"/></svg><span class="label">Copy link</span></button>
-            <button id="end" class="danger" title="End the session for everyone" hidden>End</button>
+            <button id="end" class="danger" title="End the session for everyone" hidden><svg><use href="#icon-end"/></svg><span class="label">End</span></button>
         </header>
         <div id="body">
             <main id="screen" tabindex="0">

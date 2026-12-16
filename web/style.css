@@ -344,14 +344,35 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     height: 100%;
 }
 
+/* Above the terminal area, so the header's tooltips and menus show over it. */
 header {
+    position: relative;
+    z-index: 50;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: 8px;
     align-items: center;
+    min-height: 52px;
+    box-sizing: border-box;
     padding: 8px 14px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
+}
+
+/* Every header button the same height, icon and label centered. */
+header button {
+    height: 34px;
+    box-sizing: border-box;
+    justify-content: center;
+}
+
+/* Gaps between the header's groups: people, the host's tools, the link, ending. */
+#avatars, #copy-link, #end {
+    margin-left: 6px;
+}
+
+header .spacer {
+    margin-right: 6px;
 }
 
 .brand.small {
@@ -374,14 +395,8 @@ header {
 
 #host-controls {
     display: inline-flex;
-    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
-}
-
-.group {
-    display: inline-flex;
-    gap: 4px;
 }
 
 
@@ -410,10 +425,10 @@ header {
     color: var(--accent-strong);
 }
 
-/* Everyone in the session, overlapping, in their pointer colors. */
+/* Everyone in the session, in their pointer colors, spaced so hand badges stay visible. */
 #avatars {
     display: inline-flex;
-    padding-left: 6px;
+    gap: 8px;
 }
 
 .avatar {
@@ -422,7 +437,7 @@ header {
     flex: none;
     width: 28px;
     height: 28px;
-    margin-left: -6px;
+    margin: 0;
     padding: 0;
     border: 2px solid var(--surface);
     border-radius: 50%;
@@ -659,10 +674,6 @@ button.icon {
     font-size: 12px;
 }
 
-#share li .avatar {
-    margin-left: 0;
-}
-
 #share li .actions {
     display: flex;
     gap: 6px;
@@ -695,6 +706,12 @@ button.icon {
 @media (max-width: 960px) {
     header .label {
         display: none;
+    }
+
+    /* Icon only: square. */
+    header button:has(> .label):not(.busy) {
+        width: 34px;
+        padding: 0;
     }
 
     /* Except while uploading, so Cancel shows. */
