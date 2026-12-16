@@ -22,6 +22,15 @@
             <input id="title" maxlength="100" placeholder="Title (optional)" aria-label="Session title">
             <button>New session</button>
         </form>
+        <p id="seed">
+            Start with files (optional, or drop them here):
+            <button type="button" id="seed-files">Files...</button>
+            <button type="button" id="seed-folder">Folder...</button>
+            <button type="button" id="seed-clear" hidden>Clear</button>
+            <input id="seed-files-input" type="file" multiple hidden>
+            <input id="seed-folder-input" type="file" webkitdirectory hidden>
+            <br><span id="seed-summary"></span>
+        </p>
         <p id="lobby-error" class="error" hidden></p>
     </section>
 

@@ -132,9 +132,9 @@ const imports = {
     },
     teapartty: {
         shell_send: (pointer: number, length: number) => sendToGroup(readString(pointer, length)),
-        shell_render: (pointer: number, length: number, cursorRow: number, cursorCol: number, cursorVisible: number,
-            cols: number, rows: number, scrollbackRows: number) => {
-            started = true;
+        shell_render: (pointer: number, length: number, cursorRow: number, cursorCol: number, cursorOffset: number,
+            cursorVisible: number, cols: number, rows: number, scrollbackRows: number) => {
+            markStarted();
             const follow = screen.scrollTop + screen.clientHeight >= screen.scrollHeight - 2;
             terminal.innerHTML = readString(pointer, length);
             // The HTML has the whole history, which the page scrolls.
@@ -142,25 +142,26 @@ const imports = {
             fitToWindow();
             const cell = cellSize();
             cursor.style.top = `${cursorRow * cell.height}px`;
-            cursor.style.left = `${cursorCol * cell.width}px`;
+            cursor.style.left = `${cursorLeft(cursorRow, cursorOffset) ?? cursorCol * cell.width}px`;
             cursor.hidden = !cursorVisible;
             placePointers();
             if (follow) screen.scrollTop = screen.scrollHeight;
         },
-        shell_draw: (cellsPointer: number, count: number, textPointer: number, textLength: number, cols: number,
-            rows: number, cursorCol: number, cursorRow: number, cursorShown: number, cursorStyle: number,
+        // The cells renderer's frame: begin, the rows that changed, end (see src/client/cells.odin).
+        shell_draw_begin: (cols: number, rows: number, full: number) => renderer?.begin(cols, rows, !!full),
+        shell_draw_row: (row: number, cellsPointer: number, count: number, textPointer: number, textLength: number) => {
+            const buffer = wasm.memory.buffer;
+            renderer?.row(row, new Uint32Array(buffer, cellsPointer, count * 4), new Uint8Array(buffer, textPointer, textLength));
+        },
+        shell_draw_end: (cursorCol: number, cursorRow: number, cursorShown: number, cursorStyle: number,
             scrolledUp: number, scrollbackRows: number) => {
             if (!renderer) return;
-            started = true;
-            const buffer = wasm.memory.buffer;
-            renderer.draw({
-                words: new Uint32Array(buffer, cellsPointer, count * 4),
-                text: new Uint8Array(buffer, textPointer, textLength),
-                cols, rows,
-                cursor: { col: cursorCol, row: cursorRow, shown: !!cursorShown, style: cursorStyle, color: colorOf(currentController) },
-                focused: document.activeElement === screen,
-            });
+            markStarted();
+            renderer.end(
+                { col: cursorCol, row: cursorRow, shown: !!cursorShown, style: cursorStyle, color: colorOf(currentController) },
+                document.activeElement === screen);
             // Only the viewport is drawn, `scrolledUp` rows above the bottom: each viewer scrolls with the wheel.
+            const { cols, rows } = renderer.size;
             gridSize = { cols, rows, scrollbackRows, above: scrolledUp, shown: rows };
             fitToWindow();
             placePointers();
@@ -183,6 +184,51 @@ const imports = {
         },
     },
 };
+
+// Where the HTML renderer's cursor goes across: at the character `offset` UTF-16 units into line `row` of the text, so
+// it stays on its character when wide ones (CJK, emoji) in the font aren't exactly two cells. Past the end of the
+// line's text (trailing blanks are trimmed), a cell per unit beyond it. Null if the line isn't there.
+function cursorLeft(row: number, offset: number): number | null {
+    // The formatter's HTML starts with a <style> (its palette), which isn't on screen.
+    const walker = document.createTreeWalker(terminal, NodeFilter.SHOW_TEXT, {
+        acceptNode: node => node.parentElement?.closest("style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    let line = 0; // the line the walk is on
+    let left = offset; // units still to go along line `row`
+    let found: { node: Text; index: number } | null = null; // where the cursor's character starts
+    let lineEnd: { node: Text; index: number } | null = null; // the end of line `row`'s text so far
+    let node: Text | null;
+    walk: while ((node = walker.nextNode() as Text | null)) {
+        let index = 0;
+        while (line < row) {
+            const newline = node.data.indexOf("\n", index);
+            if (newline < 0) continue walk;
+            line++;
+            index = newline + 1;
+        }
+        const newline = node.data.indexOf("\n", index);
+        const end = newline < 0 ? node.data.length : newline;
+        if (left <= end - index) {
+            found = { node, index: index + left };
+            left = 0;
+            break;
+        }
+        left -= end - index;
+        lineEnd = { node, index: end };
+        if (newline >= 0) break;
+    }
+    if (line < row) return null;
+    const at = found ?? lineEnd;
+    let x = 0;
+    if (at) {
+        const range = document.createRange();
+        range.setStart(at.node, at.index);
+        range.collapse(true);
+        const box = range.getClientRects()[0] ?? range.getBoundingClientRect();
+        x = (box.left - element("grid").getBoundingClientRect().left) / zoom;
+    }
+    return x + left * cellSize().width;
+}
 
 let noticeTimer: number | undefined;
 function showNotice(text: string) {
@@ -450,16 +496,61 @@ function showSignIn() {
 function showLobby(name: string) {
     element("lobby-name").textContent = name;
     show("lobby");
+    const lobbyError = (message: string) => {
+        element("lobby-error").textContent = message;
+        element("lobby-error").hidden = !message;
+    };
+    // Files to start the session with, picked or dropped here, uploaded once its shell is up.
+    let seeds: Checked | null = null;
+    const setSeeds = (uploads: Upload[], skipped: Set<string>) => {
+        const checked = checkBatch(uploads, skipped);
+        lobbyError(checked.problem ?? "");
+        seeds = checked.problem ? null : checked;
+        element("seed-summary").textContent = seeds ? `Starts with ${seeds.summary}` : "";
+        element("seed-clear").hidden = !seeds;
+    };
+    const filesInput = element("seed-files-input") as HTMLInputElement;
+    const folderInput = element("seed-folder-input") as HTMLInputElement;
+    element("seed-files").addEventListener("click", () => filesInput.click());
+    element("seed-folder").addEventListener("click", () => folderInput.click());
+    element("seed-clear").addEventListener("click", () => {
+        seeds = null;
+        element("seed-summary").textContent = "";
+        element("seed-clear").hidden = true;
+        lobbyError("");
+    });
+    for (const input of [filesInput, folderInput]) {
+        input.addEventListener("change", () => {
+            const skipped = new Set<string>();
+            setSeeds(pickedFiles(input.files!, skipped), skipped);
+            input.value = "";
+        });
+    }
+    const lobby = element("lobby");
+    lobby.addEventListener("dragover", event => event.preventDefault());
+    lobby.addEventListener("drop", async event => {
+        event.preventDefault();
+        setSeeds(...await droppedItems(event.dataTransfer));
+    });
+
     element("create").addEventListener("submit", async event => {
         event.preventDefault();
         const title = (element("title") as HTMLInputElement).value;
         const created = await call("POST", "/api/v1/sessions", { title });
         if (created.status !== 201) {
-            element("lobby-error").textContent = created.body.error ?? `Couldn't create a session (${created.status}).`;
-            element("lobby-error").hidden = false;
+            lobbyError(created.body.error ?? `Couldn't create a session (${created.status}).`);
             return;
         }
-        location.assign(created.body.url);
+        if (!seeds) {
+            location.assign(created.body.url);
+            return;
+        }
+        // Stay on this page, since loading the session's would lose the files, and upload them once the shell is up.
+        const path = new URL(created.body.url, location.href).pathname;
+        history.pushState(null, "", path);
+        const seeded = seeds;
+        whenStarted(() => sendBatch(seeded));
+        await joinSession(path.split("/").pop()!);
     });
 }
 
@@ -591,6 +682,18 @@ async function droppedFiles(entry: FileSystemEntry, skipped: Set<string>, prefix
     }
 }
 
+// Everything dropped: files, and the files in folders.
+async function droppedItems(transfer: DataTransfer | null): Promise<[Upload[], Set<string>]> {
+    const entries = [...transfer?.items ?? []].map(item => item.webkitGetAsEntry()).filter(entry => entry !== null);
+    const skipped = new Set<string>();
+    const uploads: Upload[] = [];
+    for (const entry of entries) {
+        uploads.push(...await droppedFiles(entry, skipped));
+        if (uploads.length > BATCH_MAX_FILES) break;
+    }
+    return [uploads, skipped];
+}
+
 // A folder pick lists every file in it: leave out the ones under skipped folders.
 function pickedFiles(files: FileList, skipped: Set<string>): Upload[] {
     const kept: Upload[] = [];
@@ -605,29 +708,45 @@ function pickedFiles(files: FileList, skipped: Set<string>): Upload[] {
 }
 
 // Checks the batch against the limits, asks before sending more than one file, then sends them at a steady pace.
-async function uploadBatch(uploads: Upload[], skipped: Set<string>) {
-    if (batch) return showNotice("An upload is already running.");
+// What a pick or a drop comes to: the files to send, what's left out and why, or why none of it can go.
+type Checked = { sendable: Upload[]; tooBig: Upload[]; bytes: number; summary: string; problem?: string };
+
+function checkBatch(uploads: Upload[], skipped: Set<string>): Checked {
     const skippedNote = skipped.size > 0 ? ` Skipped ${[...skipped].slice(0, 5).join(", ")}${skipped.size > 5 ? ", ..." : ""}.` : "";
-    if (uploads.length === 0) return showNotice(`Nothing to upload.${skippedNote}`);
     const tooBig = uploads.filter(upload => upload.file.size > UPLOAD_MAX_BYTES);
     const sendable = uploads.filter(upload => upload.file.size <= UPLOAD_MAX_BYTES);
-    const total = sendable.reduce((sum, upload) => sum + upload.file.size, 0);
-    if (sendable.length > BATCH_MAX_FILES || total > BATCH_MAX_BYTES) {
-        return showNotice(`That's ${sendable.length > BATCH_MAX_FILES ? `more than ${BATCH_MAX_FILES} files` : megabytes(total)}, ` +
-            `more than one upload takes (${BATCH_MAX_FILES} files, ${megabytes(BATCH_MAX_BYTES)}). Pick a smaller folder.${skippedNote}`);
-    }
+    const bytes = sendable.reduce((sum, upload) => sum + upload.file.size, 0);
     const tooBigNote = tooBig.length > 0 ? ` ${tooBig.length} over 512 KB won't be sent (${tooBig[0].path}${tooBig.length > 1 ? ", ..." : ""}).` : "";
-    if (uploads.length > 1 && !confirm(`Upload ${sendable.length} files (${megabytes(total)}) into the session?${skippedNote}${tooBigNote}`)) return;
-    if (sendable.length === 0) return showNotice(`Nothing to upload:${tooBigNote}`);
+    const summary = `${sendable.length} file${sendable.length === 1 ? "" : "s"} (${megabytes(bytes)}).${skippedNote}${tooBigNote}`;
+    let problem: string | undefined;
+    if (sendable.length > BATCH_MAX_FILES || bytes > BATCH_MAX_BYTES) {
+        problem = `That's ${sendable.length > BATCH_MAX_FILES ? `more than ${BATCH_MAX_FILES} files` : megabytes(bytes)}, ` +
+            `more than one upload takes (${BATCH_MAX_FILES} files, ${megabytes(BATCH_MAX_BYTES)}). Pick a smaller folder.${skippedNote}`;
+    } else if (sendable.length === 0) {
+        problem = `Nothing to upload.${skippedNote}${tooBigNote}`;
+    }
+    return { sendable, tooBig, bytes, summary, problem };
+}
 
+// A pick or a drop in the session: check it, ask before sending more than one file, send it.
+async function uploadBatch(uploads: Upload[], skipped: Set<string>) {
+    if (batch) return showNotice("An upload is already running.");
+    const checked = checkBatch(uploads, skipped);
+    if (checked.problem) return showNotice(checked.problem);
+    if (uploads.length > 1 && !confirm(`Upload ${checked.summary} into the session?`)) return;
+    await sendBatch(checked);
+}
+
+// Sends the files at a steady pace, then reports how it went.
+async function sendBatch(checked: Checked) {
     const current: Batch = {
-        total: sendable.length, sent: 0, answered: 0, refused: 0,
-        failed: tooBig.map(upload => `${upload.path} (over 512 KB)`), cancelled: false,
+        total: checked.sendable.length, sent: 0, answered: 0, refused: 0,
+        failed: checked.tooBig.map(upload => `${upload.path} (over 512 KB)`), cancelled: false,
     };
     batch = current;
     const button = element("upload");
     button.textContent = "Cancel upload";
-    for (const upload of sendable) {
+    for (const upload of checked.sendable) {
         if (current.cancelled || socket?.readyState !== WebSocket.OPEN) break;
         const started = Date.now();
         sendToGroup(encodeUpload(upload.path, new Uint8Array(await upload.file.arrayBuffer())));
@@ -704,14 +823,7 @@ function setUpUploads() {
     screen.addEventListener("drop", async event => {
         event.preventDefault();
         screen.classList.remove("dropping");
-        const entries = [...event.dataTransfer?.items ?? []].map(item => item.webkitGetAsEntry()).filter(entry => entry !== null);
-        const skipped = new Set<string>();
-        const uploads: Upload[] = [];
-        for (const entry of entries) {
-            uploads.push(...await droppedFiles(entry, skipped));
-            if (uploads.length > BATCH_MAX_FILES) break;
-        }
-        await uploadBatch(uploads, skipped);
+        await uploadBatch(...await droppedItems(event.dataTransfer));
     });
 }
 
@@ -789,6 +901,21 @@ element("copy-link").addEventListener("click", async () => {
 // --- start ---
 
 let started = false; // the screen has rendered at least once
+let onStarted: (() => void)[] = [];
+
+// Runs `action` once the screen first renders (the daemon is up), or now if it has.
+function whenStarted(action: () => void) {
+    if (started) action();
+    else onStarted.push(action);
+}
+
+function markStarted() {
+    if (started) return;
+    started = true;
+    const actions = onStarted;
+    onStarted = [];
+    for (const action of actions) action();
+}
 let currentView: SessionView | undefined;
 let currentController = "";
 
@@ -936,6 +1063,11 @@ async function joinSession(id: string) {
         requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
+    // A hidden tab gets no animation frames (its messages still apply), so draw as soon as it's shown again instead of
+    // waiting for the next frame.
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") wasm.client_render();
+    });
 }
 
 const me = await fetch("/.auth/me").then(response => response.json()).catch(() => ({}));

@@ -405,3 +405,49 @@ test("with WebGL, the wheel scrolls through the history, and typing comes back t
         () => [...document.querySelectorAll("#terminal div")].some(row => row.textContent?.startsWith("row-200")), { timeout: 5000 });
     assert.ok(!(await showsRow(kieran, "row-1")), "typing didn't scroll back down");
 });
+
+test("files picked in the lobby are uploaded into the new session once its shell is up", async () => {
+    const stack = await startStack();
+    const directory = mkdtempSync(joinPath(tmpdir(), "teapartty-seed-"));
+    const first = joinPath(directory, "notes.txt"), second = joinPath(directory, "main.c");
+    writeFileSync(first, "seeded-notes-7\n");
+    writeFileSync(second, "int main(void) { return 0; }\n");
+    const kieran = await signIn(stack, "kieran", "/");
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    const input = (await kieran.$("#seed-files-input")) as ElementHandle<HTMLInputElement>;
+    await input.uploadFile(first, second);
+    await kieran.waitForFunction(() => document.getElementById("seed-summary")!.textContent!.includes("2 files"));
+    await kieran.click("#create button");
+    await waitForStatus(kieran, "You have control");
+    assert.match(new URL(kieran.url()).pathname, /^\/s\/[a-z2-7]{16}$/);
+    await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("Uploaded 2 of 2"), { timeout: 15000 });
+    await typeLine(kieran, "cat notes.txt; wc -l < main.c");
+    await waitForScreen(kieran, "seeded-notes-7");
+});
+
+test("the HTML renderer's cursor stays on its character after wide ones", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran");
+    const html = await join(stack, "harry", `${path}?renderer=html`);
+    // Two wide characters (two cells each), then X, then the cursor waits right after the X.
+    await typeLine(kieran, "printf '\\xe4\\xbd\\xa0\\xe5\\xa5\\xbdX'; read -r line");
+    await waitForScreen(html, "\u4f60\u597dX");
+    await html.waitForFunction(() => {
+        const terminal = document.getElementById("terminal")!;
+        const walker = document.createTreeWalker(terminal, NodeFilter.SHOW_TEXT);
+        let node: Text | null, last: { node: Text; index: number } | null = null;
+        while ((node = walker.nextNode() as Text | null)) {
+            const index = node.data.lastIndexOf("\u597dX");
+            if (index >= 0) last = { node, index: index + 2 };
+        }
+        if (!last) return false;
+        const range = document.createRange();
+        range.setStart(last.node, last.index);
+        range.collapse(true);
+        // The guest's view may be zoomed to fit, and the cursor is placed in the grid's own (unzoomed) pixels.
+        const grid = document.getElementById("grid")!;
+        const textLeft = (range.getClientRects()[0].left - grid.getBoundingClientRect().left) / Number(grid.style.zoom || 1);
+        const cursorLeft = parseFloat(document.getElementById("cursor")!.style.left);
+        return Math.abs(textLeft - cursorLeft) < 1;
+    }, { timeout: 5000 });
+});
