@@ -726,12 +726,19 @@ function showLobby(name: string) {
         setSeeds(...await droppedItems(event.dataTransfer));
     });
 
+    const createButton = element("create").querySelector("button")!;
     element("create").addEventListener("submit", async event => {
         event.preventDefault();
         const title = (element("title") as HTMLInputElement).value;
-        const created = await call("POST", "/api/v1/sessions", { title });
+        // Starting a sandbox takes a moment, so say so (and don't start two).
+        createButton.disabled = true;
+        createButton.textContent = "Creating session...";
+        lobbyError("");
+        const created = await call("POST", "/api/v1/sessions", { title }).catch(() => ({ status: 0, body: {} as any }));
         if (created.status !== 201) {
-            lobbyError(created.body.error ?? `Couldn't create a session (${created.status}).`);
+            createButton.disabled = false;
+            createButton.textContent = "New session";
+            lobbyError(created.body.error ?? (created.status ? `Couldn't create a session (${created.status}).` : "Couldn't reach the server. Try again."));
             return;
         }
         if (!seeds) {
@@ -748,6 +755,10 @@ function showLobby(name: string) {
 }
 
 function updateMembers(session: SessionView) {
+    // You're online whenever this page is connected, even before the control plane hears about it.
+    if (socket?.readyState === WebSocket.OPEN) {
+        session = { ...session, members: session.members.map(member => member.userId === user ? { ...member, online: true } : member) };
+    }
     currentView = session;
     names = new Map(session.members.map(member => [member.userId, member.name]));
     updateHandButton();
@@ -1165,7 +1176,39 @@ function setUpSharing() {
 
 async function refreshMembers() {
     const current = await call("GET", `/api/v1/sessions/${sessionID}`);
+    if (current.status === 200 && current.body.status === "ended" && !ended) return finish("This session has ended.");
+    if (current.status === 410) return finish("This session has ended.");
     if (current.status === 200) updateMembers(current.body);
+}
+
+// Shown over the terminal until its screen first arrives: the session's sandbox may still be starting.
+function showStarting(starting: boolean) {
+    const placeholder = element("starting");
+    if (!starting) {
+        placeholder.hidden = true;
+        return;
+    }
+    placeholder.hidden = false;
+    const begun = Date.now();
+    const update = () => {
+        if (started || ended) {
+            placeholder.hidden = true;
+            return;
+        }
+        const minutes = (Date.now() - begun) / 60000;
+        // The control plane ends a session that never starts. If that hasn't come through, stop waiting anyway.
+        if (minutes > 12) {
+            if (isHost) call("DELETE", `/api/v1/sessions/${sessionID}`).catch(() => {});
+            return finish("The session couldn't start. Try a new one, and tell us if it keeps happening.");
+        }
+        element("starting-detail").textContent = minutes < 2
+            ? "Its sandbox is starting up. The first session can take a minute or two."
+            : "This is taking longer than usual. It gives up after 10 minutes and tells you.";
+        // While starting, check now and then whether it failed (the control plane ends it).
+        if (minutes > 0.5) refreshMembers();
+        setTimeout(update, 15000);
+    };
+    update();
 }
 
 function setUpAccountMenu(name: string) {
@@ -1247,6 +1290,7 @@ function connect(connectionUrl: string) {
             }
             document.body.classList.remove("disconnected");
             reconnectDelay = 1000;
+            if (currentView) updateMembers(currentView);
             socket.send(JSON.stringify({ type: "joinGroup", group: POINTERS, ackId: nextAckId++ }));
             // The client is set up on the first connection that opens, which isn't the first one tried if that never
             // got through (the client wouldn't know who it is, and would ignore the snapshots sent to it).
@@ -1354,6 +1398,8 @@ async function joinSession(id: string) {
     }
 
     status.textContent = session.status === "starting" ? "Starting the session..." : "Connecting...";
+    showStarting(true);
+    whenStarted(() => showStarting(false));
     connect(joined.body.connectionUrl);
 
     // The terminal's area changes with the window, and with the header when it wraps (e.g. once the host's buttons

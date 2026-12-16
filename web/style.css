@@ -726,6 +726,42 @@ button.icon {
     }
 }
 
+/* Over the terminal until its first screen arrives. */
+.starting {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+    background: var(--terminal-bg);
+    font-family: var(--ui-font);
+}
+
+.spinner {
+    width: 26px;
+    height: 26px;
+    border: 3px solid var(--border-strong);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+button:disabled {
+    opacity: 0.7;
+    cursor: progress;
+}
+
 /* Floating messages, so the terminal never moves. */
 .toast {
     position: absolute;
