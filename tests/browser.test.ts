@@ -345,7 +345,40 @@ test("everyone sees each other's pointers in their colors, and a narrow guest's 
     await harry.waitForFunction(() => document.querySelector(".pointer .label")?.textContent === "kieran", { timeout: 10000 });
     const color = await harry.$eval(".pointer .label", label => (label as HTMLElement).style.background);
     assert.ok(color, "pointer label has no color");
+
+    // Pointer moves are sent sparingly: wiggling within a cell sends at most the final resting place, and a long sweep
+    // stays under about 4 a second.
     await kieran.bringToFront();
+    await kieran.evaluate(() => {
+        const send = WebSocket.prototype.send;
+        (window as any).pointerSends = 0;
+        WebSocket.prototype.send = function (data) {
+            if (typeof data === "string" && data.includes(":pointers") && data.includes('"x"')) (window as any).pointerSends++;
+            return send.call(this, data);
+        };
+    });
+    const cell = await kieran.evaluate(() => {
+        const probe = document.getElementById("probe")!.getBoundingClientRect();
+        return { width: probe.width / 10, height: probe.height };
+    });
+    // About 1.5 s of wiggling (10 a second would be about 15 sends). A pause mid-wiggle can send a resting place.
+    for (let i = 0; i < 100; i++) {
+        await kieran.mouse.move(rect.x + 120 + (i % 3) * cell.width * 0.2, rect.y + 60);
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const wiggles = await kieran.evaluate(() => (window as any).pointerSends);
+    assert.ok(wiggles <= 3, `${wiggles} sends for wiggling within a cell`);
+    const sweepStart = Date.now();
+    for (let i = 0; i < 40; i++) {
+        await kieran.mouse.move(rect.x + 120 + i * cell.width * 1.5, rect.y + 60 + (i % 5) * cell.height);
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const seconds = (Date.now() - sweepStart) / 1000;
+    const sweep = (await kieran.evaluate(() => (window as any).pointerSends)) - wiggles;
+    assert.ok(sweep >= 2 && sweep <= Math.ceil(seconds * 4) + 1, `${sweep} sends for a ${seconds.toFixed(1)} s sweep`);
+
     await kieran.mouse.move(rect.x + rect.width + 50, rect.y + rect.height + 200);
     await harry.bringToFront();
     await harry.waitForFunction(() => !document.querySelector(".pointer"), { timeout: 10000 });

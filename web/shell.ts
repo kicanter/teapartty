@@ -332,28 +332,62 @@ setInterval(() => {
     }
 }, 2000);
 
-let lastPointerSent = 0;
-let pendingPointer: number | undefined;
+// Pointer moves are the session's busiest traffic (each one goes to everyone else), so they're sent sparingly: only
+// after moving about a cell's distance, at most 4 a second, plus one last exact position once the pointer comes to
+// rest. Positions are never rounded to cells, and receivers glide between them, so motion still looks smooth.
+const POINTER_INTERVAL_MS = 250;
+const POINTER_SETTLE_MS = 150;
+const POINTER_MIN_CELLS = 1;
+
+let pointerLatest: { x: number; y: number } | null = null; // where this user's pointer is now
+let pointerSent: { x: number; y: number } | null = null; // where the others last heard it was
+let pointerSentAt = 0;
+let pointerIntervalTimer: number | undefined;
+let pointerSettleTimer: number | undefined;
 
 function sendPointer(data: object) {
     if (socket?.readyState !== WebSocket.OPEN || !POINTERS) return;
     socket.send(JSON.stringify({ type: "sendToGroup", group: POINTERS, dataType: "json", noEcho: true, data }));
 }
 
+// Sends the latest position, unless the others already have it.
+function flushPointer() {
+    const latest = pointerLatest;
+    if (!latest || (pointerSent && latest.x === pointerSent.x && latest.y === pointerSent.y)) return;
+    sendPointer(latest);
+    pointerSent = latest;
+    pointerSentAt = Date.now();
+}
+
+function pointerMoved(x: number, y: number) {
+    pointerLatest = { x, y };
+    // Once it stops moving, say exactly where it stopped.
+    clearTimeout(pointerSettleTimer);
+    pointerSettleTimer = setTimeout(flushPointer, POINTER_SETTLE_MS);
+    if (pointerSent && Math.hypot(x - pointerSent.x, y - pointerSent.y) < POINTER_MIN_CELLS) return;
+    const wait = POINTER_INTERVAL_MS - (Date.now() - pointerSentAt);
+    if (wait <= 0) flushPointer();
+    else pointerIntervalTimer ??= setTimeout(() => {
+        pointerIntervalTimer = undefined;
+        flushPointer();
+    }, wait);
+}
+
+// The pointer left the terminal: the others stop showing it.
+function pointerGone() {
+    clearTimeout(pointerSettleTimer);
+    clearTimeout(pointerIntervalTimer);
+    pointerIntervalTimer = undefined;
+    if (pointerSent) sendPointer({ gone: true });
+    pointerLatest = pointerSent = null;
+}
+
 element("grid").addEventListener("mousemove", event => {
     const cell = cellSize();
     const box = element("grid").getBoundingClientRect();
-    const x = (event.clientX - box.left) / zoom / cell.width;
-    const y = (event.clientY - box.top) / zoom / cell.height - gridSize.above;
-    // At most 10 a second, always sending the latest position.
-    clearTimeout(pendingPointer);
-    const wait = 100 - (Date.now() - lastPointerSent);
-    pendingPointer = setTimeout(() => { lastPointerSent = Date.now(); sendPointer({ x, y }); }, Math.max(0, wait));
+    pointerMoved((event.clientX - box.left) / zoom / cell.width, (event.clientY - box.top) / zoom / cell.height - gridSize.above);
 });
-element("grid").addEventListener("mouseleave", () => {
-    clearTimeout(pendingPointer);
-    sendPointer({ gone: true });
-});
+element("grid").addEventListener("mouseleave", pointerGone);
 
 // With the WebGL renderer, the wheel scrolls this viewer's history (the HTML scrolls as a page instead).
 let wheelRows = 0;
