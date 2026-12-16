@@ -787,6 +787,7 @@ async function joinSession(id: string) {
     if (renderer) {
         element("grid").classList.add("cells");
         canvas.hidden = false;
+        if (isHost) screen.classList.add("fits");
         wasm.client_use_cells(1);
     }
 
