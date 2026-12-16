@@ -14,6 +14,10 @@ terraform {
       source  = "azure/azapi"
       version = "~> 2.0"
     }
+    azuread = {
+      source  = "hashicorp/azuread"
+      version = "~> 3.0"
+    }
   }
 }
 
@@ -30,3 +34,6 @@ provider "azurerm" {
 provider "azapi" {
   subscription_id = var.subscription_id
 }
+
+# For the app registration Web PubSub's event tokens are addressed to (realtime.tf). Uses the Azure CLI's login.
+provider "azuread" {}

@@ -92,7 +92,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
     SESSION_REGISTRY                     = azurerm_container_registry.main.login_server
     SESSION_IDENTITY_ID                  = azurerm_user_assigned_identity.sessions.id
     TENANT_ID                            = data.azurerm_client_config.current.tenant_id
-    EVENTS_AUDIENCE                      = azurerm_user_assigned_identity.events.client_id
+    EVENTS_AUDIENCE                      = azuread_application.events.client_id
     EVENTS_CALLER_OBJECT_ID              = azurerm_web_pubsub.main.identity[0].principal_id
   }
 
