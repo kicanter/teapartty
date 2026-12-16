@@ -538,46 +538,162 @@ function applyPresence(presence: { users: Member[]; hostAwayEndsAt?: string }) {
 // --- uploads (host only) ---
 
 // Files go to the daemon as Upload messages (one per file, at most 512 KB so the message stays under Web PubSub's
-// 1 MB limit) and land in the directory the shell started in. The daemon answers each with an Upload_Result.
+// 1 MB limit) and land in the directory the shell started in. The daemon answers each with an Upload_Result, and
+// enforces its own limits (rate, and files and bytes per session) whatever the page does.
 const UPLOAD_MAX_BYTES = 512 * 1024;
+// One batch (a pick or a drop) at most, so a big folder doesn't flood Web PubSub.
+const BATCH_MAX_FILES = 200;
+const BATCH_MAX_BYTES = 20 * 1024 * 1024;
+// Below the daemon's 20 a second.
+const UPLOADS_PER_SECOND = 10;
+// Folders that are almost never wanted in a session: version control, dependencies, build output, caches.
+const SKIPPED_FOLDERS = new Set([
+    ".git", ".jj", ".hg", ".svn", "node_modules", "build", "dist", "target", ".venv", "venv", "__pycache__",
+    ".terraform", ".next", ".cache", ".gradle", ".idea",
+]);
+const SKIPPED_FILES = new Set([".DS_Store", "Thumbs.db"]);
 
-async function uploadFile(path: string, file: File) {
-    if (file.size > UPLOAD_MAX_BYTES) {
-        showNotice(`${path} is too big to upload (at most 512 KB).`);
-        return;
-    }
-    const bytes = new Uint8Array(await file.arrayBuffer());
+type Upload = { path: string; file: File };
+
+// The batch being sent: how many, how far along, and what failed. The Upload button cancels it.
+type Batch = { total: number; sent: number; answered: number; refused: number; failed: string[]; cancelled: boolean };
+let batch: Batch | null = null;
+
+const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+function encodeUpload(path: string, bytes: Uint8Array): string {
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    sendToGroup(JSON.stringify({ version: 1, type: 7, path, base64: btoa(binary) }));
+    return JSON.stringify({ version: 1, type: 7, path, base64: btoa(binary) });
 }
 
-// Everything in a dropped folder, with paths relative to where it was dropped.
-async function droppedFiles(entry: FileSystemEntry, prefix = ""): Promise<{ path: string; file: File }[]> {
+// Everything in a dropped folder, with paths relative to where it was dropped. Skipped folders aren't read at all.
+async function droppedFiles(entry: FileSystemEntry, skipped: Set<string>, prefix = ""): Promise<Upload[]> {
     if (entry.isFile) {
+        if (SKIPPED_FILES.has(entry.name)) return [];
         const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
         return [{ path: prefix + entry.name, file }];
     }
+    if (SKIPPED_FOLDERS.has(entry.name)) {
+        skipped.add(prefix + entry.name);
+        return [];
+    }
     const reader = (entry as FileSystemDirectoryEntry).createReader();
-    const found: { path: string; file: File }[] = [];
+    const found: Upload[] = [];
     for (;;) {
-        const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-        if (batch.length === 0) return found;
-        for (const child of batch) found.push(...await droppedFiles(child, `${prefix}${entry.name}/`));
+        const entries = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+        if (entries.length === 0) return found;
+        for (const child of entries) {
+            found.push(...await droppedFiles(child, skipped, `${prefix}${entry.name}/`));
+            // Stop walking a huge tree once it's clearly over the limit.
+            if (found.length > BATCH_MAX_FILES) return found;
+        }
+    }
+}
+
+// A folder pick lists every file in it: leave out the ones under skipped folders.
+function pickedFiles(files: FileList, skipped: Set<string>): Upload[] {
+    const kept: Upload[] = [];
+    for (const file of files) {
+        const path = file.webkitRelativePath || file.name;
+        const parts = path.split("/");
+        const folder = parts.slice(0, -1).findIndex(part => SKIPPED_FOLDERS.has(part));
+        if (folder >= 0) skipped.add(parts.slice(0, folder + 1).join("/"));
+        else if (!SKIPPED_FILES.has(parts[parts.length - 1])) kept.push({ path, file });
+    }
+    return kept;
+}
+
+// Checks the batch against the limits, asks before sending more than one file, then sends them at a steady pace.
+async function uploadBatch(uploads: Upload[], skipped: Set<string>) {
+    if (batch) return showNotice("An upload is already running.");
+    const skippedNote = skipped.size > 0 ? ` Skipped ${[...skipped].slice(0, 5).join(", ")}${skipped.size > 5 ? ", ..." : ""}.` : "";
+    if (uploads.length === 0) return showNotice(`Nothing to upload.${skippedNote}`);
+    const tooBig = uploads.filter(upload => upload.file.size > UPLOAD_MAX_BYTES);
+    const sendable = uploads.filter(upload => upload.file.size <= UPLOAD_MAX_BYTES);
+    const total = sendable.reduce((sum, upload) => sum + upload.file.size, 0);
+    if (sendable.length > BATCH_MAX_FILES || total > BATCH_MAX_BYTES) {
+        return showNotice(`That's ${sendable.length > BATCH_MAX_FILES ? `more than ${BATCH_MAX_FILES} files` : megabytes(total)}, ` +
+            `more than one upload takes (${BATCH_MAX_FILES} files, ${megabytes(BATCH_MAX_BYTES)}). Pick a smaller folder.${skippedNote}`);
+    }
+    const tooBigNote = tooBig.length > 0 ? ` ${tooBig.length} over 512 KB won't be sent (${tooBig[0].path}${tooBig.length > 1 ? ", ..." : ""}).` : "";
+    if (uploads.length > 1 && !confirm(`Upload ${sendable.length} files (${megabytes(total)}) into the session?${skippedNote}${tooBigNote}`)) return;
+    if (sendable.length === 0) return showNotice(`Nothing to upload:${tooBigNote}`);
+
+    const current: Batch = {
+        total: sendable.length, sent: 0, answered: 0, refused: 0,
+        failed: tooBig.map(upload => `${upload.path} (over 512 KB)`), cancelled: false,
+    };
+    batch = current;
+    const button = element("upload");
+    button.textContent = "Cancel upload";
+    for (const upload of sendable) {
+        if (current.cancelled || socket?.readyState !== WebSocket.OPEN) break;
+        const started = Date.now();
+        sendToGroup(encodeUpload(upload.path, new Uint8Array(await upload.file.arrayBuffer())));
+        current.sent++;
+        if (current.total > 1) showNotice(`Uploading ${current.sent} of ${current.total}...`);
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, 1000 / UPLOADS_PER_SECOND - (Date.now() - started))));
+    }
+    button.textContent = "Upload";
+    // The rest of the results may still be on their way. Wait a moment for them, then report.
+    const waitUntil = Date.now() + 5000;
+    while (current.answered < current.sent && Date.now() < waitUntil) await new Promise(resolve => setTimeout(resolve, 100));
+    finishBatch(current);
+}
+
+function finishBatch(finished: Batch) {
+    if (batch !== finished) return; // already reported
+    batch = null;
+    const { total, sent, answered, refused, failed, cancelled } = finished;
+    const saved = answered - refused;
+    const parts = [`Uploaded ${saved} of ${total} file${total === 1 ? "" : "s"}`];
+    if (cancelled) parts.push(`cancelled after ${sent}`);
+    if (answered < sent) parts.push(`${sent - answered} not confirmed yet`);
+    if (failed.length > 0) parts.push(`couldn't upload ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? `, and ${failed.length - 3} more` : ""}`);
+    showNotice(`${parts.join(", ")}.`);
+}
+
+// An Upload_Result for this user.
+function uploadAnswered(path: string, error: string | undefined) {
+    if (!batch) {
+        showNotice(error ? `Couldn't upload ${path}: ${error}.` : `Uploaded ${path}.`);
+        return;
+    }
+    batch.answered++;
+    if (error) {
+        batch.refused++;
+        batch.failed.push(`${path} (${error})`);
+    }
+    // One file: say how that one went, by name.
+    if (batch.total === 1 && batch.failed.length <= 1) {
+        batch = null;
+        showNotice(error ? `Couldn't upload ${path}: ${error}.` : `Uploaded ${path}.`);
     }
 }
 
 function setUpUploads() {
     const filesInput = element("upload-files") as HTMLInputElement;
     const folderInput = element("upload-folder") as HTMLInputElement;
-    element("upload").addEventListener("click", event => {
-        // Shift-click picks a folder instead of files.
-        ((event as MouseEvent).shiftKey ? folderInput : filesInput).click();
+    const choices = element("upload-choices");
+    element("upload").addEventListener("click", () => {
+        if (batch) {
+            batch.cancelled = true;
+            return;
+        }
+        choices.hidden = !choices.hidden;
+    });
+    element("upload-pick-files").addEventListener("click", () => { choices.hidden = true; filesInput.click(); });
+    element("upload-pick-folder").addEventListener("click", () => { choices.hidden = true; folderInput.click(); });
+    document.addEventListener("click", event => {
+        if (!element("upload-menu").contains(event.target as Node)) choices.hidden = true;
     });
     for (const input of [filesInput, folderInput]) {
         input.addEventListener("change", async () => {
-            for (const file of input.files ?? []) await uploadFile(file.webkitRelativePath || file.name, file);
+            const skipped = new Set<string>();
+            const uploads = pickedFiles(input.files!, skipped);
             input.value = "";
+            await uploadBatch(uploads, skipped);
         });
     }
     screen.addEventListener("dragover", event => {
@@ -589,9 +705,13 @@ function setUpUploads() {
         event.preventDefault();
         screen.classList.remove("dropping");
         const entries = [...event.dataTransfer?.items ?? []].map(item => item.webkitGetAsEntry()).filter(entry => entry !== null);
+        const skipped = new Set<string>();
+        const uploads: Upload[] = [];
         for (const entry of entries) {
-            for (const { path, file } of await droppedFiles(entry)) await uploadFile(path, file);
+            uploads.push(...await droppedFiles(entry, skipped));
+            if (uploads.length > BATCH_MAX_FILES) break;
         }
+        await uploadBatch(uploads, skipped);
     });
 }
 
@@ -717,7 +837,7 @@ function connect(connectionUrl: string, reconnecting: boolean) {
         if (frame.type === "message" && frame.from === "group" && frame.group === OUT) {
             const data = frame.data;
             if (data?.type === 105) {
-                if (data.userId === user) showNotice(data.error ? `Couldn't upload ${data.path}: ${data.error}.` : `Uploaded ${data.path}.`);
+                if (data.userId === user) uploadAnswered(data.path, data.error);
                 return;
             }
             // A controller we don't know the name of yet.
