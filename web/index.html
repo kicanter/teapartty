@@ -90,6 +90,10 @@
                 <input id="seed-folder-input" type="file" webkitdirectory hidden>
             </div>
             <p id="lobby-error" class="error" hidden></p>
+            <div id="your-sessions" hidden>
+                <h2>Your open sessions</h2>
+                <ul id="session-list"></ul>
+            </div>
         </div>
     </section>
 
@@ -104,7 +108,7 @@
 
     <div id="session" hidden>
         <header>
-            <div class="brand small"><svg class="logo"><use href="#icon-cup"/></svg><span id="title-text"></span></div>
+            <a class="brand small" href="/" title="Home"><svg class="logo"><use href="#icon-cup"/></svg><span id="title-text"></span></a>
             <span id="status" class="pill">Connecting...</span>
             <span class="spacer"></span>
             <span class="menu">

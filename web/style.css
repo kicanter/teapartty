@@ -211,10 +211,7 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     box-sizing: border-box;
     padding: 24px;
     place-items: center;
-    background:
-        radial-gradient(60em 40em at 20% -10%, rgba(155, 194, 126, 0.12), transparent 60%),
-        radial-gradient(50em 30em at 110% 110%, rgba(226, 168, 87, 0.10), transparent 60%),
-        var(--page);
+    background: var(--page);
 }
 
 .card {
@@ -260,19 +257,18 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
 
 .features li {
     position: relative;
-    padding: 3px 0 3px 22px;
+    padding: 3px 0 3px 18px;
 }
 
 .features li::before {
     content: "";
     position: absolute;
-    left: 2px;
-    top: 9px;
-    width: 10px;
+    left: 3px;
+    top: 0.85em;
+    width: 5px;
     height: 5px;
-    border-left: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    transform: rotate(-45deg);
+    border-radius: 50%;
+    background: var(--muted);
 }
 
 .provider-button {
@@ -331,6 +327,51 @@ input:focus, select:focus, button:focus-visible, .button:focus-visible {
     color: var(--text);
 }
 
+#your-sessions {
+    margin-top: 22px;
+}
+
+#your-sessions h2 {
+    margin-bottom: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+#session-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#session-list li {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+}
+
+#session-list .who {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+}
+
+#session-list .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#session-list .state {
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .message {
     margin: 0 0 20px;
     font-size: 16px;
@@ -366,13 +407,14 @@ header button {
     justify-content: center;
 }
 
-/* Gaps between the header's groups: people, the host's tools, the link, ending. */
-#avatars, #copy-link, #end {
-    margin-left: 6px;
+/* The logo and title lead home. */
+a.brand.small {
+    color: inherit;
+    text-decoration: none;
 }
 
-header .spacer {
-    margin-right: 6px;
+a.brand.small:hover #title-text {
+    text-decoration: underline;
 }
 
 .brand.small {

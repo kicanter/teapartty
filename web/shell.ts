@@ -686,9 +686,38 @@ function showSignIn() {
     show("signin");
 }
 
+// The lobby's list of sessions you can go back to: ones you host or joined that haven't ended.
+async function showOpenSessions() {
+    const listed = await call("GET", "/api/v1/sessions").catch(() => ({ status: 0, body: [] as any }));
+    const sessions: { id: string; title: string; status: string; host: boolean; createdAt: string; online: number }[] =
+        listed.status === 200 && Array.isArray(listed.body) ? listed.body : [];
+    element("your-sessions").hidden = sessions.length === 0;
+    element("session-list").replaceChildren(...sessions.map(session => {
+        const item = document.createElement("li");
+        const who = document.createElement("span");
+        who.className = "who";
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = session.title || "Untitled session";
+        const state = document.createElement("span");
+        state.className = "state";
+        const since = new Date(session.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        state.textContent = [session.host ? "You're the host" : "You joined", session.status === "starting" ? "starting" : "",
+            `${session.online} online`, `since ${since}`].filter(Boolean).join(" \u00b7 ");
+        who.append(name, state);
+        const rejoin = document.createElement("a");
+        rejoin.className = "button";
+        rejoin.href = `/s/${session.id}`;
+        rejoin.textContent = "Rejoin";
+        item.append(who, rejoin);
+        return item;
+    }));
+}
+
 function showLobby(name: string) {
     element("lobby-name").textContent = name;
     show("lobby");
+    showOpenSessions();
     const lobbyError = (message: string) => {
         element("lobby-error").textContent = message;
         element("lobby-error").hidden = !message;

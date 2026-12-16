@@ -592,3 +592,15 @@ test("with more than 6 people, only the host's and the controller's pointers are
     assert.equal(await sweep(guest), 0, "a guest's pointer was shared in a session of 7");
     assert.ok(await sweep(kieran) > 0, "the host's pointer wasn't shared");
 });
+
+test("the lobby lists your open sessions to rejoin, and the logo leads there", async () => {
+    const stack = await startStack();
+    const { page: kieran, path } = await host(stack, "kieran");
+    await kieran.click("a.brand");
+    await kieran.waitForSelector("#lobby:not([hidden])");
+    await kieran.waitForSelector("#your-sessions:not([hidden])", { timeout: 5000 });
+    assert.match(await kieran.$eval("#session-list li", item => item.textContent!), /You're the host/);
+    assert.equal(await kieran.$eval("#session-list a", link => new URL((link as HTMLAnchorElement).href).pathname), path);
+    await Promise.all([kieran.waitForNavigation(), kieran.click("#session-list a")]);
+    await waitForStatus(kieran, "You have control");
+});
