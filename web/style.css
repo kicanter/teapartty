@@ -514,6 +514,11 @@ a.brand.small:hover #title-text {
     transform: translateY(-2px);
 }
 
+/* You: a rounded square among circles. */
+.avatar.self {
+    border-radius: 8px;
+}
+
 .avatar.controller {
     box-shadow: 0 0 0 2px var(--accent);
     z-index: 1;

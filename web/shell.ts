@@ -846,6 +846,8 @@ function avatar(member: Member): HTMLElement {
     badge.textContent = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
     badge.style.setProperty("--color", colorOf(member.userId));
     badge.classList.toggle("controller", member.userId === currentController);
+    // You, always told apart from everyone else (a different shape, so the control ring still reads the same).
+    badge.classList.toggle("self", member.userId === user);
     badge.classList.toggle("offline", !member.online);
     if (member.handRaised) badge.append(icon("hand", "hand"));
     return badge;
