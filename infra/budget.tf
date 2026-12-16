@@ -47,6 +47,10 @@ resource "azuread_application" "budget" {
     value                = "ActionGroupsSecureWebhook"
     enabled              = true
   }
+  # Set by azuread_application_identifier_uri below. Without this, every apply would remove it again.
+  lifecycle {
+    ignore_changes = [identifier_uris]
+  }
 }
 
 resource "azuread_application_identifier_uri" "budget" {
