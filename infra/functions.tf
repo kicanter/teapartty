@@ -93,6 +93,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
     SESSION_IDENTITY_ID                  = azurerm_user_assigned_identity.sessions.id
     TENANT_ID                            = data.azurerm_client_config.current.tenant_id
     EVENTS_AUDIENCE                      = azuread_application.events.client_id
+    BUDGET_AUDIENCE                      = azuread_application.budget.client_id
     EVENTS_CALLER_OBJECT_ID              = azurerm_web_pubsub.main.identity[0].principal_id
   }
 
@@ -182,7 +183,8 @@ resource "azapi_update_resource" "api_events_auth" {
       globalValidation = {
         # Web PubSub's events, and its abuse protection handshake (an OPTIONS to the same URL template with "validate" as
         # the event), which it has to pass before it sends any events at all.
-        excludedPaths = ["/api/v1/events/connected", "/api/v1/events/disconnected", "/api/v1/events/validate"]
+        # And Azure Monitor's budget alerts, which also come straight here and carry their own token (api/budget.go).
+        excludedPaths = ["/api/v1/events/connected", "/api/v1/events/disconnected", "/api/v1/events/validate", "/api/v1/budget/alert"]
       }
     }
   }
