@@ -4,9 +4,21 @@ variable "subscription_id" {
 }
 
 variable "location" {
-  description = "Region for everything (East US has the Container Instances cores)."
+  description = "Region for everything but the Static Web App and Cosmos DB (East US has the Container Instances cores)."
   type        = string
   default     = "eastus"
+}
+
+variable "static_web_app_location" {
+  description = "Region for the Static Web App's settings (it isn't offered in East US). The page itself is served from Azure's global edge either way."
+  type        = string
+  default     = "eastus2"
+}
+
+variable "cosmos_location" {
+  description = "Region for Cosmos DB (East US often has no capacity for new accounts). Its private endpoint stays in the app's network."
+  type        = string
+  default     = "eastus2"
 }
 
 variable "name" {

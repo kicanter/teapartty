@@ -3,7 +3,7 @@
 resource "azurerm_cosmosdb_account" "main" {
   name                          = "${local.unique}-db"
   resource_group_name           = azurerm_resource_group.app.name
-  location                      = var.location
+  location                      = var.cosmos_location
   offer_type                    = "Standard"
   kind                          = "GlobalDocumentDB"
   local_authentication_enabled  = false
@@ -19,7 +19,7 @@ resource "azurerm_cosmosdb_account" "main" {
   }
 
   geo_location {
-    location          = var.location
+    location          = var.cosmos_location
     failover_priority = 0
   }
 }

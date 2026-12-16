@@ -1,6 +1,7 @@
 # infra
 
-Terraform for the Azure deployment, in East US by default. Session containers aren't in here. Functions creates them at
+Terraform for the Azure deployment, in East US by default (the Static Web App and Cosmos DB in East US 2, see
+`static_web_app_location` and `cosmos_location`). Session containers aren't in here. Functions creates them at
 runtime in `rg-teapartty-sessions`.
 
 Cosmos DB and the Function App's storage have keys and public access off and are only reachable through private

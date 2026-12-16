@@ -3,7 +3,7 @@
 resource "azurerm_static_web_app" "main" {
   name                = "${var.name}-web"
   resource_group_name = azurerm_resource_group.app.name
-  location            = var.location
+  location            = var.static_web_app_location
   sku_tier            = "Standard"
   sku_size            = "Standard"
 }
