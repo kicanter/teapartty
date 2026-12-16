@@ -17,7 +17,8 @@ resource "azurerm_application_insights" "api" {
   application_type    = "other"
 }
 
-# Web PubSub's own logs: connections, and its calls to our event handler (whether they reach the API and what it says).
+# Web PubSub's own logs: connections, its calls to our event handler (whether they reach the API and what it says), and
+# messages (whether the control plane's pushes reach each connection).
 resource "azurerm_monitor_diagnostic_setting" "web_pubsub" {
   name                       = "logs"
   target_resource_id         = azurerm_web_pubsub.main.id
@@ -28,5 +29,8 @@ resource "azurerm_monitor_diagnostic_setting" "web_pubsub" {
   }
   enabled_log {
     category = "HttpRequestLogs"
+  }
+  enabled_log {
+    category = "MessagingLogs"
   }
 }

@@ -180,7 +180,9 @@ resource "azapi_update_resource" "api_events_auth" {
   body = {
     properties = {
       globalValidation = {
-        excludedPaths = ["/api/v1/events/connected", "/api/v1/events/disconnected"]
+        # Web PubSub's events, and its abuse protection handshake (an OPTIONS to the same URL template with "validate" as
+        # the event), which it has to pass before it sends any events at all.
+        excludedPaths = ["/api/v1/events/connected", "/api/v1/events/disconnected", "/api/v1/events/validate"]
       }
     }
   }
