@@ -621,6 +621,44 @@ test("blank rows keep their height in the text layer, so selecting copies the ro
     assert.equal(row, 2, JSON.stringify(lines.slice(0, 5)));
 });
 
+test("a selection moves with its text as the history scrolls, and comes back after scrolling out of view", async () => {
+    const stack = await startStack();
+    const { page: kieran } = await host(stack, "kieran", 900, 600);
+    await typeLine(kieran, "clear; for number in $(seq 1 80); do echo row-$number; done");
+    await waitForScreen(kieran, "row-80");
+    const lineIndex = (text: string) => kieran.$$eval("#terminal > div", (divs, wanted) => divs.findIndex(div => div.textContent === wanted), text);
+    const selectedText = () => kieran.evaluate(() => getSelection()!.toString());
+
+    // Drag across "row-70".
+    const box = await kieran.evaluate(() => {
+        const line = [...document.querySelectorAll("#terminal > div")].find(div => div.textContent === "row-70")!;
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        const rect = range.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, middle: rect.top + rect.height / 2 };
+    });
+    await kieran.mouse.move(box.left + 1, box.middle);
+    await kieran.mouse.down();
+    await kieran.mouse.move(box.right - 1, box.middle, { steps: 5 });
+    await kieran.mouse.up();
+    assert.equal(await selectedText(), "row-70");
+    const before = await lineIndex("row-70");
+
+    // Scroll up 5 rows: the text and the selection both move down 5.
+    await kieran.mouse.move(400, 300);
+    await kieran.mouse.wheel({ deltaY: -5 * 17 });
+    await kieran.waitForFunction((row: number) => [...document.querySelectorAll("#terminal > div")][row]?.textContent === "row-70", {}, before + 5);
+    await kieran.waitForFunction(() => getSelection()!.toString() === "row-70");
+
+    // Up to the top of the history, where it's out of view: nothing's selected. Back to the bottom: it's selected
+    // again, where it started.
+    await kieran.mouse.wheel({ deltaY: -60 * 17 });
+    await kieran.waitForFunction(() => getSelection()!.toString() === "");
+    await kieran.mouse.wheel({ deltaY: 60 * 17 });
+    await kieran.waitForFunction((row: number) => [...document.querySelectorAll("#terminal > div")][row]?.textContent === "row-70", {}, before);
+    await kieran.waitForFunction(() => getSelection()!.toString() === "row-70");
+});
+
 test("the lobby starts a session ahead of time with the image last picked, and New session opens that one", async () => {
     const stack = await startStack();
     const kieran = await signIn(stack, "kieran", "/");

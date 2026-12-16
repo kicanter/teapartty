@@ -171,6 +171,8 @@ const imports = {
             // Only the viewport is drawn, `scrolledUp` rows above the bottom: each viewer scrolls with the wheel.
             const { cols, rows } = renderer.size;
             gridSize = { cols, rows, scrollbackRows, above: scrolledUp, shown: rows };
+            viewportTop = scrollbackRows - scrolledUp;
+            restoreSelection();
             fitToWindow();
             placePointers();
         },
@@ -278,6 +280,98 @@ function fitToWindow() {
     // The whole terminal, not just the lines printed so far, so pointers work over its empty part too.
     grid.style.minWidth = `${width}px`;
     grid.style.minHeight = `${gridSize.shown * cell.height}px`;
+}
+
+// --- selection ---
+
+// With the WebGL renderer, the text layer only has the rows on screen, one line element a row, and scrolling (the
+// wheel, or new output) changes the text in them. A selection made on them would stay where it is on screen as the
+// text moves under it. So the page keeps the selection by where it is in the history (the row, counted from the top
+// of the history, and the character in that row) and puts it back after every draw, moved with its text. A part
+// scrolled out of view isn't selected, since it isn't in the page, and comes back when it does.
+type TextPoint = { row: number; offset: number };
+let selected: { anchor: TextPoint; focus: TextPoint } | null = null;
+// The selection the page last put back, to tell it from one the user made.
+let restored: { anchorNode: Node | null; anchorOffset: number; focusNode: Node | null; focusOffset: number } | null = null;
+let viewportTop = 0; // the history row at the top of the screen
+
+const textLines = () => [...element("terminal").children] as HTMLElement[];
+
+// Where a DOM position in the text layer is in the history.
+function textPoint(node: Node, offset: number): TextPoint | null {
+    const lines = textLines();
+    if (node === element("terminal")) return { row: viewportTop + Math.min(offset, lines.length), offset: 0 };
+    const line = lines.find(candidate => candidate.contains(node));
+    if (!line) return null;
+    const range = document.createRange();
+    range.setStart(line, 0);
+    range.setEnd(node, offset);
+    return { row: viewportTop + lines.indexOf(line), offset: range.toString().length };
+}
+
+// The DOM position for a point in the history, kept to the screen: above it is the start of the top row, below it
+// the end of the bottom one.
+function domPoint(point: TextPoint, lines: HTMLElement[]): [Node, number] {
+    const index = point.row - viewportTop;
+    if (index < 0) return [lines[0], 0];
+    if (index >= lines.length) return [lines[lines.length - 1], lines[lines.length - 1].childNodes.length];
+    const walker = document.createTreeWalker(lines[index], NodeFilter.SHOW_TEXT);
+    let remaining = point.offset;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const length = (node as Text).length;
+        if (remaining <= length) return [node, remaining];
+        remaining -= length;
+    }
+    return [lines[index], lines[index].childNodes.length];
+}
+
+// Selections the user makes (dragging, double or triple clicking) count, the page's own restoring doesn't, whatever
+// order their selectionchange events come in.
+let mouseHeld = false;
+let userSelectingUntil = 0;
+const userSelecting = () => mouseHeld || performance.now() < userSelectingUntil;
+screen.addEventListener("pointerdown", () => { mouseHeld = true; });
+document.addEventListener("pointerup", () => {
+    if (mouseHeld) userSelectingUntil = performance.now() + 300;
+    mouseHeld = false;
+});
+
+const sameAsRestored = (selection: Selection) => restored !== null && selection.anchorNode === restored.anchorNode &&
+    selection.anchorOffset === restored.anchorOffset && selection.focusNode === restored.focusNode &&
+    selection.focusOffset === restored.focusOffset;
+
+document.addEventListener("selectionchange", () => {
+    if (!renderer) return;
+    const selection = getSelection();
+    if (!selection || sameAsRestored(selection) || !userSelecting()) return;
+    restored = null;
+    if (selection.isCollapsed || !selection.anchorNode || !selection.focusNode ||
+        !element("terminal").contains(selection.anchorNode) || !element("terminal").contains(selection.focusNode)) {
+        selected = null;
+        return;
+    }
+    const anchor = textPoint(selection.anchorNode, selection.anchorOffset);
+    const focus = textPoint(selection.focusNode, selection.focusOffset);
+    selected = anchor && focus ? { anchor, focus } : null;
+});
+
+// After a draw: the selection, where its text is now.
+function restoreSelection() {
+    const selection = getSelection();
+    const lines = textLines();
+    if (!selected || !selection || lines.length === 0) return;
+    const first = Math.min(selected.anchor.row, selected.focus.row), last = Math.max(selected.anchor.row, selected.focus.row);
+    if (last < viewportTop || first >= viewportTop + lines.length) {
+        // All of it is out of view.
+        if (selection.rangeCount > 0) selection.removeAllRanges();
+        restored = { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 };
+        return;
+    }
+    const [anchorNode, anchorOffset] = domPoint(selected.anchor, lines);
+    const [focusNode, focusOffset] = domPoint(selected.focus, lines);
+    restored = { anchorNode, anchorOffset, focusNode, focusOffset };
+    if (sameAsRestored(selection)) return;
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
 }
 
 // --- pointers ---
