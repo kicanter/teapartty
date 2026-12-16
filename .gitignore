@@ -1,2 +1,3 @@
 build/
-node_modules/
+infra/plan.tfplan
+node_modules
