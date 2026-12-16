@@ -10,9 +10,10 @@
 // Clients connect to ws://127.0.0.1:<port>/client/hubs/<hub>?user=<id>&role=<role>&role=...
 // Default port is 8080, default host is 127.0.0.1
 //
-// Logs connections, joins, and every protocol message with its fields. Input, Output, and Reject come once per
-// keystroke, so by default runs of them are summarized instead (one line per sender, group, and type, after a
-// second without any or when something else is logged). LOG=debug logs each of those too.
+// Logs connections, joins, and every protocol message with its fields, and pointer moves (which go between the
+// users in a session's pointers group, not to the daemon). Input, Output, and Reject come once per keystroke and
+// pointer moves up to 10 times a second, so by default runs of them are summarized instead (one line per sender,
+// group, and type, after a second without any or when something else is logged). LOG=debug logs each of those too.
 
 import { createServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -80,6 +81,15 @@ function size(count: number): string {
 }
 
 // A protocol message's type and the fields worth seeing, e.g. "control_state kieran epoch 3 reclaimed".
+// A pointers group message: where the user's mouse is over the terminal, or that it left.
+const isPointers = (group: string) => group.endsWith(":pointers");
+
+function describePointer(data: any): string {
+    if (data?.gone) return "pointer gone";
+    if (typeof data?.x === "number" && typeof data?.y === "number") return `pointer ${data.x.toFixed(1)},${data.y.toFixed(1)}`;
+    return "(not a pointer)";
+}
+
 function describe(data: any): string {
     const type = data?.type;
     if (type === undefined) return "(not a protocol message)";
@@ -101,12 +111,12 @@ function describe(data: any): string {
 }
 
 // Runs of high-volume messages, summarized: one entry per sender, group, and type (and reject reason).
-type Summary = { count: number; firstSeq: number; lastSeq: number; bytes: number };
+type Summary = { count: number; firstSeq: number | undefined; lastSeq: number | undefined; bytes: number };
 const summaries = new Map<string, Summary>();
 let summaryTimer: ReturnType<typeof setTimeout> | undefined;
 
 function summarize(from: string, group: string, data: any) {
-    const name = MESSAGE_TYPE_NAMES[data.type];
+    const name = isPointers(group) ? "pointer" : MESSAGE_TYPE_NAMES[data.type];
     const key = name === "reject"
         ? `${from} -> ${group} reject for ${data.userId} ${REJECT_REASONS[data.reason] ?? data.reason}`
         : `${from} -> ${group} ${name}`;
@@ -122,6 +132,11 @@ function summarize(from: string, group: string, data: any) {
 
 function flushSummaries() {
     for (const [key, summary] of summaries) {
+        // Pointer moves have no seq.
+        if (summary.firstSeq === undefined) {
+            print(`${key} x${summary.count}`);
+            continue;
+        }
         const seqs = summary.firstSeq === summary.lastSeq ? `seq ${summary.firstSeq}` : `seq ${summary.firstSeq}-${summary.lastSeq}`;
         const total = summary.bytes > 0 ? `, ${size(summary.bytes)}` : "";
         print(`${key} x${summary.count} (${seqs}${total})`);
@@ -130,6 +145,12 @@ function flushSummaries() {
 }
 
 function logMessage(from: string, group: string, data: any) {
+    if (isPointers(group)) {
+        // A pointer leaving is worth its own line, the moves aren't.
+        if (!VERBOSE && !data?.gone) summarize(from, group, data);
+        else log(`${from} -> ${group} ${describePointer(data)}`);
+        return;
+    }
     const name = MESSAGE_TYPE_NAMES[data?.type];
     if (!VERBOSE && (name === "input" || name === "output" || name === "reject")) summarize(from, group, data);
     else log(`${from} -> ${group} ${describe(data)}`);
