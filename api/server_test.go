@@ -11,6 +11,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -523,5 +525,44 @@ func TestPresenceHandsAndRemoval(t *testing.T) {
 	api.call("PUT", "/api/v1/sessions/"+id+"/access", "github/1", `{"linkSharing":true,"invited":[{"provider":"github","name":"2-name"}]}`)
 	if status, _ := api.call("POST", "/api/v1/sessions/"+id+"/join", "github/2", ""); status != http.StatusOK {
 		t.Fatalf("re-invited member: %d", status)
+	}
+}
+
+// The Functions host only passes the HTTP methods its trigger lists to our handler, and answers the rest with a 404
+// itself (local runs don't go through it), so every method a route uses has to be listed.
+func TestFunctionTriggerAcceptsEveryRouteMethod(t *testing.T) {
+	trigger, err := os.ReadFile("functions/http/function.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var function struct {
+		Bindings []struct {
+			Type    string   `json:"type"`
+			Methods []string `json:"methods"`
+		} `json:"bindings"`
+	}
+	if err := json.Unmarshal(trigger, &function); err != nil {
+		t.Fatal(err)
+	}
+	accepted := map[string]bool{}
+	for _, binding := range function.Bindings {
+		if binding.Type == "httpTrigger" {
+			for _, method := range binding.Methods {
+				accepted[strings.ToUpper(method)] = true
+			}
+		}
+	}
+	source, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`HandleFunc\("([A-Z]+) /api/`).FindAllStringSubmatch(string(source), -1)
+	if len(routes) == 0 {
+		t.Fatal("found no routes in server.go")
+	}
+	for _, route := range routes {
+		if !accepted[route[1]] {
+			t.Errorf("a route uses %s, which functions/http/function.json doesn't list", route[1])
+		}
 	}
 }
