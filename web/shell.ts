@@ -78,7 +78,6 @@ const canvas = document.getElementById("canvas") as HTMLCanvasElement;
 let renderer: Renderer | null = null;
 const status = document.getElementById("status")!;
 const notice = document.getElementById("notice")!;
-const giveUser = document.getElementById("give-user") as HTMLSelectElement;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -583,13 +582,6 @@ function updateMembers(session: SessionView) {
     updateHandButton();
     renderAvatars(session.members);
     if (isHost) renderMemberList(session.members);
-    const selected = giveUser.value;
-    giveUser.replaceChildren(...session.members
-        .filter(member => member.userId !== user)
-        .map(member => new Option(
-            `${member.name} (${PROVIDERS[providerOf(member.userId)] ?? "?"})${member.handRaised ? ", hand raised" : ""}${member.online ? "" : ", offline"}`,
-            member.userId)));
-    if ([...giveUser.options].some(option => option.value === selected)) giveUser.value = selected;
 
     // Guests see when the session will end if the host doesn't come back.
     const away = element("away");
@@ -638,30 +630,59 @@ function icon(name: string, className = ""): HTMLElement {
 
 const AVATARS_SHOWN = 6;
 
-// The header's row of avatars. The host gives control by clicking one.
+// Gives control to `member`, or says why that does nothing.
+function giveControl(member: Member) {
+    if (member.userId === currentController) return showNotice(`${member.name} already has control.`);
+    if (!member.online) return showNotice(`${member.name} is offline, so they can't type.`);
+    wasm.client_control(Control_Op.Give, pass(encoder.encode(member.userId)));
+}
+
+// The header's row of avatars, with each person's name and state on hover. The host gives control by clicking
+// one, and your own opens your account menu.
 function renderAvatars(members: Member[]) {
-    const sorted = [...members].sort((a, b) => Number(b.online) - Number(a.online));
+    const sorted = [...members].sort((a, b) => Number(b.userId === user) - Number(a.userId === user) || Number(b.online) - Number(a.online));
     const shown = sorted.slice(0, AVATARS_SHOWN).map(member => {
-        const state = [member.userId === user ? "you" : "", member.online ? "" : "offline", member.handRaised ? "hand raised" : "",
+        const mine = member.userId === user;
+        const state = [member.online ? "" : "offline", member.handRaised ? "hand raised" : "",
             member.userId === currentController ? "has control" : ""].filter(Boolean).join(", ");
         const badge = avatar(member);
-        badge.title = state ? `${member.name} (${state})` : member.name;
-        if (isHost && member.userId !== currentController && member.online) {
-            badge.classList.add("giveable");
-            badge.title += ". Click to give control.";
-            badge.addEventListener("click", () => wasm.client_control(Control_Op.Give, pass(encoder.encode(member.userId))));
-        }
+        badge.dataset.name = member.name;
+        badge.dataset.userId = member.userId;
+        let tip = `${member.name}${mine ? " (you)" : ""}${state ? `: ${state}` : ""}`;
+        if (mine) tip += ". Click for your account.";
+        else if (isHost && member.online && member.userId !== currentController) tip += ". Click to give control.";
+        badge.dataset.tip = tip;
+        badge.setAttribute("aria-label", tip);
+        badge.tabIndex = 0;
+        if (mine || isHost) badge.classList.add("giveable");
+        const activate = () => {
+            if (mine) toggleAccountMenu();
+            else if (isHost) giveControl(member);
+        };
+        badge.addEventListener("click", activate);
+        badge.addEventListener("keydown", event => {
+            if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                activate();
+            }
+        });
         return badge;
     });
     if (sorted.length > AVATARS_SHOWN) {
         const more = document.createElement("span");
         more.className = "avatar more";
         more.textContent = `+${sorted.length - AVATARS_SHOWN}`;
-        more.title = sorted.slice(AVATARS_SHOWN).map(member => member.name).join(", ");
+        more.dataset.tip = sorted.slice(AVATARS_SHOWN).map(member => member.name).join(", ");
         shown.push(more);
     }
     element("avatars").replaceChildren(...shown);
 }
+
+function toggleAccountMenu() {
+    const menu = element("account-menu");
+    menu.hidden = !menu.hidden;
+}
+
 
 async function setHand(raised: boolean) {
     await call("POST", `/api/v1/sessions/${sessionID}/hand`, { raised });
@@ -691,7 +712,7 @@ function renderMemberList(members: Member[]) {
             if (member.online && member.userId !== currentController) {
                 const give = document.createElement("button");
                 give.textContent = "Give control";
-                give.addEventListener("click", () => wasm.client_control(Control_Op.Give, pass(encoder.encode(member.userId))));
+                give.addEventListener("click", () => giveControl(member));
                 actions.append(give);
             }
             const remove = document.createElement("button");
@@ -975,16 +996,27 @@ async function refreshMembers() {
     if (current.status === 200) updateMembers(current.body);
 }
 
+function setUpAccountMenu(name: string) {
+    element("account-name").textContent = name;
+    (element("account-signout") as HTMLAnchorElement).href = "/.auth/logout?post_logout_redirect_uri=/";
+    document.addEventListener("click", event => {
+        const target = event.target as Element;
+        if (!target.closest("#account-menu") && !target.closest(`#avatars .avatar[data-user-id="${CSS.escape(user)}"]`)) {
+            element("account-menu").hidden = true;
+        }
+    });
+}
+
 function setUpHostControls() {
     if (!isHost) return;
     element("host-controls").hidden = false;
     setUpSharing();
     setUpUploads();
-    giveUser.addEventListener("focus", refreshMembers);
-    element("give").addEventListener("click", () => {
-        if (giveUser.value) wasm.client_control(Control_Op.Give, pass(encoder.encode(giveUser.value)));
+    element("end").hidden = false;
+    element("reclaim").addEventListener("click", () => {
+        if (currentController === user) return showNotice("You already have control.");
+        wasm.client_control(Control_Op.Reclaim, 0);
     });
-    element("reclaim").addEventListener("click", () => wasm.client_control(Control_Op.Reclaim, 0));
     element("end").addEventListener("click", async () => {
         if (!confirm("End the session for everyone?")) return;
         const ended = await call("DELETE", `/api/v1/sessions/${sessionID}`);
@@ -1131,6 +1163,7 @@ async function joinSession(id: string) {
     document.title = `${session.title || "Session"} - teapartty`;
     show("session");
     setUpHostControls();
+    setUpAccountMenu(`${signedIn.userDetails} (${PROVIDERS[signedIn.identityProvider] ?? signedIn.identityProvider})`);
     updateMembers(session);
     // Presence is pushed, so this is only a backstop for a missed push.
     setInterval(refreshMembers, 60000);

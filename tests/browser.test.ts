@@ -158,17 +158,23 @@ test("a joiner sees the screen, can't type until given control, and leaving retu
     await harry.waitForSelector("#notice:not([hidden])", { timeout: 5000 });
     assert.match(await harry.$eval("#notice", element => element.textContent!), /don't have control/);
 
-    // Kieran gives control to Harry, picked from the member list.
+    // Taking back control you already have says so.
     await kieran.bringToFront();
-    await kieran.focus("#give-user");
-    await kieran.waitForFunction(() => [...document.querySelectorAll("#give-user option")].some(o => o.textContent!.startsWith("harry")));
-    const harryID = await kieran.$eval("#give-user", select =>
-        [...(select as HTMLSelectElement).options].find(option => option.textContent!.startsWith("harry"))!.value);
+    await kieran.click("#reclaim");
+    await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("You already have control"));
+
+    // Kieran gives control to Harry by clicking his avatar, which names him on hover.
+    const harryAvatar = '#avatars .avatar[data-name="harry"]';
+    await kieran.waitForSelector(harryAvatar);
+    const harryID = await kieran.$eval(harryAvatar, avatar => (avatar as HTMLElement).dataset.userId!);
     assert.match(harryID, /^[a-z2-7]{16}\/github\/[0-9a-f]+$/);
-    await kieran.select("#give-user", harryID);
-    await kieran.click("#give");
+    assert.match(await kieran.$eval(harryAvatar, avatar => (avatar as HTMLElement).dataset.tip!), /^harry\b.*Click to give control/);
+    await kieran.click(harryAvatar);
     await waitForStatus(harry, "You have control (given)");
     await waitForStatus(kieran, "harry has control");
+    // Giving it to him again does nothing, and says so.
+    await kieran.click(harryAvatar);
+    await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("harry already has control"));
     await typeLine(harry, "echo harry-typed-$((3*3))");
     await waitForScreen(kieran, "harry-typed-9");
     await waitForScreen(harry, "harry-typed-9");
@@ -286,11 +292,11 @@ test("raised hands reach the host live, giving control lowers them, and removed 
     await kieran.click("#share-toggle");
     await kieran.waitForFunction(() => document.getElementById("member-list")!.textContent!.includes("hand raised"), { timeout: 10000 });
 
-    // Giving Harry control answers the hand.
-    const harryID = await kieran.$eval("#give-user", select =>
-        [...(select as HTMLSelectElement).options].find(option => option.textContent!.includes("harry"))!.value);
-    await kieran.select("#give-user", harryID);
-    await kieran.click("#give");
+    // Giving Harry control (from the People drawer) answers the hand.
+    await kieran.evaluate(() => {
+        const item = [...document.querySelectorAll("#member-list li")].find(li => li.textContent!.includes("harry"))!;
+        [...item.querySelectorAll("button")].find(button => button.textContent === "Give control")!.click();
+    });
     await waitForStatus(harry, "You have control");
     await harry.waitForFunction(() => document.getElementById("hand")!.textContent === "Raise hand", { timeout: 10000 });
 
@@ -462,6 +468,12 @@ test("copying the link says who it lets in, and changes nothing", async () => {
     await kieran.waitForFunction(() => document.getElementById("notice")!.textContent!.includes("Only people you've invited"));
     assert.equal(await kieran.$eval("#link-sharing", box => (box as HTMLInputElement).checked), false);
     assert.equal((await sessionRecord(kieran)).linkSharing, false);
+
+    // Your own avatar opens the account menu, with Sign out.
+    await kieran.click("#avatars .avatar[data-name=\"kieran\"]");
+    await kieran.waitForSelector("#account-menu:not([hidden])");
+    assert.match(await kieran.$eval("#account-name", name => name.textContent!), /^kieran \(GitHub\)$/);
+    assert.match(await kieran.$eval("#account-signout", link => (link as HTMLAnchorElement).href), /\/\.auth\/logout/);
 });
 
 test("if the first connection never opens, a later one still shows the screen", async () => {
