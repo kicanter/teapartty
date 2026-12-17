@@ -68,6 +68,14 @@ since a session that's already running can pair an old daemon with a new page. T
 For Terraform changes, read the plan for anything that "must be replaced": replacing a resource deletes and recreates
 it, which is downtime (and a new hostname for the Static Web App or Web PubSub). Changing settings updates in place.
 
+## Load testing
+
+`tests/load.ts --azure` connects synthetic viewers to Web PubSub directly, with client tokens it gets from the service
+as you, so it needs no accounts. That takes Web PubSub Service Owner for your login, which Terraform grants only while
+`allow_load_testing = true` (set it, apply, run the test, then set it back and apply). To have it start many sessions
+itself (`--create`), also raise `max_hosted_sessions` for the run (each host gets 2), and set `TEAPARTTY_COOKIE` to
+your `StaticWebAppsAuthCookie` from the browser. Messages are billed per recipient, so a big run costs a few dollars.
+
 ## Teardown
 
 1. Clear out the sessions resource group. Terraform doesn't know about the session container groups (Functions creates

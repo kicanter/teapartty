@@ -88,6 +88,11 @@ for language in python node go; do TOOLCHAIN=$language sandbox/build.sh teapartt
 (cd tests && TOOLCHAIN_IMAGES=teapartty-session TOOLCHAINS="python node go" node --test toolchains.test.ts)
 ```
 
+`tests/load.ts` is a load test: one session with many viewers (`node load.ts single --viewers 500`), or many small
+sessions at once (`node load.ts many --sessions 100 --users 3-5`). It times joining, keystrokes reaching every screen,
+and a burst of output, locally (in the dev container, after `make dev`) or against Azure (`--azure`, see the top of the
+file and infra/README.md).
+
 libghostty-vt builds for x86-64-v2 (`scripts/build-libghostty.sh`), not the build machine's CPU, so a daemon built on a
 machine with AVX-512 still runs on Azure's hosts.
 

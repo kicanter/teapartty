@@ -32,10 +32,12 @@ type server struct {
 	now             func() time.Time // time.Now, except in tests
 }
 
+// Concurrent sessions one user can host, so nobody can start containers without limit. MAX_HOSTED_SESSIONS raises it,
+// e.g. for a load test (tests/load.ts --create).
+var maxHostedSessions = 2
+
 const (
-	// Concurrent sessions one user can host, so nobody can start containers without limit.
-	maxHostedSessions = 2
-	maxTitleLength    = 100
+	maxTitleLength = 100
 	// A user's connection URL is only used to connect, which keeps working after the token expires.
 	userTokenLifetime   = time.Hour
 	daemonTokenLifetime = sessionLifetime + 10*time.Minute

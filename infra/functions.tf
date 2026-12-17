@@ -92,6 +92,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
     SESSION_REGISTRY                     = azurerm_container_registry.main.login_server
     SESSION_IDENTITY_ID                  = azurerm_user_assigned_identity.sessions.id
     REGISTRY_ID                          = azurerm_container_registry.main.id # importing images of a host's own
+    MAX_HOSTED_SESSIONS                  = tostring(var.max_hosted_sessions)
     TENANT_ID                            = data.azurerm_client_config.current.tenant_id
     EVENTS_AUDIENCE                      = azuread_application.events.client_id
     BUDGET_AUDIENCE                      = azuread_application.budget.client_id
@@ -184,6 +185,15 @@ resource "azurerm_role_assignment" "api_web_pubsub" {
   scope                = azurerm_web_pubsub.main.id
   role_definition_name = "Web PubSub Service Owner"
   principal_id         = local.api_principal_id
+}
+
+# For load tests against Azure (tests/load.ts), only while allow_load_testing is on: whoever runs Terraform can get
+# Web PubSub client tokens, to connect synthetic viewers without accounts.
+resource "azurerm_role_assignment" "load_testing" {
+  count                = var.allow_load_testing ? 1 : 0
+  scope                = azurerm_web_pubsub.main.id
+  role_definition_name = "Web PubSub Service Owner"
+  principal_id         = data.azurerm_client_config.current.object_id
 }
 
 # Reading and writing session documents (Cosmos DB's data-plane role: Built-in Data Contributor).

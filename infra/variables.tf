@@ -55,3 +55,15 @@ variable "budget_emails" {
   description = "Who gets the budget alerts."
   type        = list(string)
 }
+
+variable "allow_load_testing" {
+  description = "Let the identity running Terraform get Web PubSub client tokens, for tests/load.ts against Azure. Turn it off again afterwards."
+  type        = bool
+  default     = false
+}
+
+variable "max_hosted_sessions" {
+  description = "Sessions one person can host at once. Raise it only for a load test (tests/load.ts --create)."
+  type        = number
+  default     = 2
+}

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -31,6 +32,13 @@ func run(log *slog.Logger) error {
 	var s *server
 	var err error
 	var port string
+	if limit := os.Getenv("MAX_HOSTED_SESSIONS"); limit != "" {
+		parsed, err := strconv.Atoi(limit)
+		if err != nil || parsed < 1 {
+			return fmt.Errorf("MAX_HOSTED_SESSIONS must be a positive number, not %q", limit)
+		}
+		maxHostedSessions = parsed
+	}
 	local := os.Getenv("TEAPARTTY_MODE") == "local"
 	if local {
 		s, err = localServer(log)
