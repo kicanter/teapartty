@@ -1,0 +1,22 @@
+name: Mirror to github.gatech.edu
+on:
+  push:
+  delete:
+permissions:
+  contents: read
+jobs:
+  mirror:
+    if: github.repository == 'kicanter/teapartty' && github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Push branches and tags to gatech
+        env:
+          KEY: ${{ secrets.GATECH_MIRROR_KEY }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone --bare "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" repo.git
+          cd repo.git
+          mkdir -p ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.gatech.edu >> ~/.ssh/known_hosts
+          git push --force --prune git@github.gatech.edu:kcanter3/teapartty \
+            '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
